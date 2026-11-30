@@ -45,6 +45,7 @@ func NewServer(enable bool, transport string) (*Server, error) {
 	case "streamable_http":
 		handler = mcp.NewStreamableHTTPHandler(getServer, &mcp.StreamableHTTPOptions{
 			JSONResponse: false,
+			DisableLocalhostProtection: true,
 		})
 	case "sse":
 		handler = mcp.NewSSEHandler(getServer, nil)
