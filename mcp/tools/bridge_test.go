@@ -343,6 +343,46 @@ func TestSubstitutePathParams(t *testing.T) {
 	}
 }
 
+func TestResourcePathSubstitution(t *testing.T) {
+	for _, test := range []struct {
+		name, template, field, value, path string
+	}{
+		{"whitelist", "/api/admin/{name=whitelists/*}", "name", "whitelists/292", "/api/admin/whitelists/292"},
+		{"nested field", "/api/admin/{login_whitelist.name=whitelists/*}", "login_whitelist.name", "whitelists/292", "/api/admin/whitelists/292"},
+		{"parent", "/api/admin/logs/{parent=types/*}/rules", "parent", "types/os", "/api/admin/logs/types/os/rules"},
+		{"nested resource", "/api/admin/logs/{name=types/*/rules/*}", "name", "types/os/rules/12", "/api/admin/logs/types/os/rules/12"},
+		{"reserved chars", "/v1/{name=projects/*}", "name", "projects/a ?#%", "/v1/projects/a%20%3F%23%25"},
+		{"verb", "/v1/{name=projects/*}:archive", "name", "projects/test", "/v1/projects/test:archive"},
+		{"multi segment", "/v1/{name=projects/*/files/**}", "name", "projects/test/files/a/b", "/v1/projects/test/files/a/b"},
+		{"single star", "/v1/{id=*}", "id", "abc", "/v1/abc"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			raw, _ := json.Marshal(test.value)
+			args := map[string]json.RawMessage{test.field: raw}
+			path, missing := substitutePathParams(test.template, args)
+			if missing != "" || path != test.path {
+				t.Fatalf("path=%q missing=%q, want %q", path, missing, test.path)
+			}
+			if _, ok := pathParamNames(test.template)[test.field]; !ok {
+				t.Fatal("resource field missing from path classification")
+			}
+			requireContains(t, buildInputSchema(test.template), test.field, true)
+		})
+	}
+}
+
+func TestResourcePathRejectsInvalidNames(t *testing.T) {
+	for _, value := range []string{"", "292", "login_whitelists/292", "/whitelists/292", "whitelists/", "whitelists/292/extra", "whitelists/..", "whitelists/.", "whitelists//292", "whitelists/../logs/types"} {
+		t.Run(value, func(t *testing.T) {
+			raw, _ := json.Marshal(value)
+			path, missing := substitutePathParams("/api/admin/{name=whitelists/*}", map[string]json.RawMessage{"name": raw})
+			if path != "" || missing != "name" {
+				t.Fatalf("invalid resource reached HTTP routing: path=%q missing=%q", path, missing)
+			}
+		})
+	}
+}
+
 func TestPathParamNames(t *testing.T) {
 	got := pathParamNames("/v1/{parent.id}/children/{id}/{credential.uuid}")
 	for _, name := range []string{"parent.id", "id", "credential.uuid"} {
