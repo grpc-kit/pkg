@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/grpc-kit/pkg/admin/openapiconfig"
@@ -226,81 +227,37 @@ func AutoBridge(
 		allowedSet[t] = struct{}{}
 	}
 
-	rules := gatewayCfg.GetHttp().GetRules()
-	registered := make(map[string]struct{}, len(rules))
-
-	for _, rule := range rules {
-		if rule == nil {
+	bindings := collectBridgeBindings(gatewayCfg.GetHttp().GetRules(), docMap)
+	swaggerMatches := matchSwaggerBindings(opIndex, bindings)
+	registered := make(map[string]struct{}, len(bindings))
+	for i, binding := range bindings {
+		op := swaggerMatches[i]
+		summary, description, tags := lookupOpDocs(op, docMap, binding.selector)
+		if len(allowedSet) > 0 && !hasAllowedTag(tags, allowedSet) {
 			continue
 		}
-		serviceName, methodName := parseSelector(rule.GetSelector())
-		if serviceName == "" || methodName == "" {
-			continue
-		}
-
-		// Tool name 仅取方法名（snake_case），不加服务名前缀。
-		// grpc-kit 单进程只跑一个业务微服务，AutoBridge 只处理该微服务的 gateway
-		// 配置（不含 admin），所有 tool 同属一个 service，服务名前缀是冗余噪音。
-		// serviceName 仍保留用于上方的空值 guard（检测 malformed selector）。
-		// 多 service 场景下 method 重名由 uniqueToolName 追加 _2/_3 兜底。
-		baseName := toSnakeCase(methodName)
-
-		// 收集主绑定 + AdditionalBindings
-		bindings := collectHttpBindings(rule)
-		if len(bindings) == 0 {
+		if strings.ContainsAny(pathParamRegex.ReplaceAllString(binding.path, ""), "{}*") {
+			logger.Warn("MCP tool skipped: unsupported path template", "selector", binding.selector, "path", binding.path)
 			continue
 		}
 
-		for bindingIdx, binding := range bindings {
-			httpMethod, pathTemplate := httpRuleMethodAndPath(binding)
-			if httpMethod == "" || pathTemplate == "" {
-				continue
-			}
-
-			op := lookupSwaggerOp(opIndex, httpMethod, pathTemplate)
-			// summary/description/tags 优先取 swagger op，兜底 openapiv2 docMap
-			summary, description, tags := lookupOpDocs(op, docMap, rule.GetSelector())
-
-			// tag 白名单过滤：allowedTags 非空时，tags 必须命中至少一个才注册。
-			// 未命中（含 tags 为空）的 binding 跳过，不暴露为 MCP tool。
-			if len(allowedSet) > 0 && !hasAllowedTag(tags, allowedSet) {
-				continue
-			}
-
-			bodyField := binding.GetBody()
-
-			// 主绑定（bindingIdx == 0）使用 baseName；
-			// AdditionalBindings（bindingIdx > 0）追加路径后缀以区分。
-			var toolName string
-			if bindingIdx == 0 {
-				toolName = baseName
-			} else {
-				suffix := sanitizePathSuffix(pathTemplate, httpMethod)
-				if suffix == "" {
-					suffix = "binding" + itoa2(bindingIdx)
-				}
-				toolName = baseName + "__" + suffix
-			}
-			toolName = uniqueToolName(toolName, registered)
-			inputSchema := buildInputSchemaFromSwagger(op, bodyField, pathTemplate, swDoc)
-			desc := formatDescription(tags, mergeSummaryDescription(summary, description))
-
-			// 捕获循环变量
-			method := httpMethod
-			tmpl := pathTemplate
-			bf := bodyField
-			opCapture := op
-			handler := func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-				return bridgeHandler(ctx, req, httpClient, httpBaseURL, method, tmpl, bf, opCapture, logger)
-			}
-
-			server.AddTool(&mcp.Tool{
-				Name:        toolName,
-				Description: desc,
-				InputSchema: inputSchema,
-				Annotations: buildToolAnnotations(httpMethod),
-			}, handler)
+		if binding.rpc != nil {
+			op = bindingOperation(op, binding.rpc.Input(), binding.method, binding.path, binding.body)
 		}
+
+		toolName := uniqueToolName(binding.toolName, registered)
+		inputSchema := buildInputSchemaFromSwagger(op, binding.body, binding.path, swDoc)
+		desc := formatDescription(tags, mergeSummaryDescription(summary, description))
+
+		handler := func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+			return bridgeHandler(ctx, req, httpClient, httpBaseURL, binding.method, binding.path, binding.body, op, logger)
+		}
+		server.AddTool(&mcp.Tool{
+			Name:        toolName,
+			Description: desc,
+			InputSchema: inputSchema,
+			Annotations: buildToolAnnotations(binding.method),
+		}, handler)
 	}
 
 	return nil
@@ -330,13 +287,25 @@ func bridgeHandler(
 	// 替换 path 参数
 	path, missing := substitutePathParams(pathTemplate, args)
 	if missing != "" {
+		if rawToString(args[missing]) != "" {
+			logger.DebugContext(ctx, "MCP tool invocation rejected: invalid path parameter")
+			return errorResult("invalid path parameter: " + missing), nil
+		}
 		logger.DebugContext(ctx, "MCP tool invocation rejected: missing path parameter")
 		return errorResult("missing path parameter: " + missing), nil
 	}
 
 	// 构建完整 URL（含 query 参数；op 分类，命名即 grpc-gateway 期望）
 	base := strings.TrimRight(httpBaseURL, "/")
-	url := appendQueryParams(base+path, pathTemplate, op, args)
+	url := base + path
+	if bodyField != "*" {
+		var err error
+		url, err = appendQueryParams(url, pathTemplate, op, args)
+		if err != nil {
+			logger.DebugContext(ctx, "MCP tool invocation rejected: invalid query parameter")
+			return errorResult(err.Error()), nil
+		}
+	}
 
 	var (
 		bodyReader io.Reader
@@ -492,11 +461,12 @@ func buildToolAnnotations(httpMethod string) *mcp.ToolAnnotations {
 
 // pathParamRegex 匹配 path template 中的 protobuf field path 占位符。
 // 每个 segment 都遵循 protobuf 标识符规则，例如 {id}、{model.id}。
-// 带模式的变量（如 {name=projects/*}）不在此解析器的支持范围内。
-var pathParamRegex = regexp.MustCompile(`\{([a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*)\}`)
+// 同时保留资源模式（如 {name=projects/*}），用于完整资源名展开和校验。
+var pathParamRegex = regexp.MustCompile(`\{([a-zA-Z_][a-zA-Z0-9_]*(?:\.[a-zA-Z_][a-zA-Z0-9_]*)*)(?:=([^{}]+))?\}`)
 
 // swaggerMethod 描述 OpenAPI 方法配置。
 type swaggerMethod struct {
+	operationID string
 	summary     string
 	description string
 	tags        []string
@@ -522,6 +492,7 @@ func buildSelectorDocMap(swaggerCfg *openapiconfig.OpenAPIConfig) map[string]swa
 			continue
 		}
 		out[opt.GetMethod()] = swaggerMethod{
+			operationID: opt.GetOption().GetOperationId(),
 			summary:     opt.GetOption().GetSummary(),
 			description: opt.GetOption().GetDescription(),
 			tags:        opt.GetOption().GetTags(),
@@ -768,33 +739,69 @@ func rawToString(raw json.RawMessage) string {
 
 // substitutePathParams 替换 path template 中的 {param} 占位符。
 //
-// 缺失参数时返回 ("", missingParamName)；空参数视为缺失。
-// 支持 string / number / boolean 类型的参数值，统一转为字符串并按单个
-// URL path segment 转义，避免参数中的 '/' 改变 gateway 路由语义。
+// 缺失参数时返回 ("", missingParamName)。单独的 ** 接受显式空字符串。
+// 简单变量按单个 URL segment 转义；带资源模式的变量先校验完整资源名，
+// 再逐 segment 转义以保留模式要求的斜线。无效资源名与缺失值均在发送前拒绝。
 func substitutePathParams(pathTemplate string, args map[string]json.RawMessage) (string, string) {
-	missing := ""
-	out := pathParamRegex.ReplaceAllStringFunc(pathTemplate, func(token string) string {
-		if missing != "" {
-			return token
+	var path strings.Builder
+	start := 0
+	for _, index := range pathParamRegex.FindAllStringSubmatchIndex(pathTemplate, -1) {
+		name := pathTemplate[index[2]:index[3]]
+		pattern := ""
+		if index[4] >= 0 {
+			pattern = pathTemplate[index[4]:index[5]]
 		}
-		// 去掉 { 和 }
-		name := token[1 : len(token)-1]
 		raw, ok := args[name]
-		if !ok {
-			missing = name
-			return token
-		}
 		s := rawToString(raw)
-		if s == "" {
-			missing = name
-			return token
+		if !ok || (s == "" && (pattern != "**" || !bytes.Equal(bytes.TrimSpace(raw), []byte(`""`)))) {
+			return "", name
 		}
-		return url.PathEscape(s)
-	})
-	if missing != "" {
-		return "", missing
+		end := index[0]
+		if pattern == "" || pattern == "*" {
+			s = url.PathEscape(s)
+		} else {
+			segments, valid := resourcePathSegments(s, pattern)
+			if !valid {
+				return "", name
+			}
+			for i := range segments {
+				segments[i] = url.PathEscape(segments[i])
+			}
+			s = strings.Join(segments, "/")
+			// A variable taking zero segments also consumes its separator.
+			if len(segments) == 0 && end > start && end > 1 && pathTemplate[end-1] == '/' {
+				end--
+			}
+		}
+		path.WriteString(pathTemplate[start:end])
+		path.WriteString(s)
+		start = index[1]
 	}
-	return out, ""
+	path.WriteString(pathTemplate[start:])
+	return path.String(), ""
+}
+
+// resourcePathSegments validates a resource name and removes the empty component
+// that Gateway captures when a terminal ** takes zero segments.
+func resourcePathSegments(value, pattern string) ([]string, bool) {
+	segments, expected := strings.Split(value, "/"), strings.Split(pattern, "/")
+	if expected[len(expected)-1] == "**" && len(segments) == len(expected) && segments[len(segments)-1] == "" {
+		segments = segments[:len(segments)-1]
+	}
+	for _, segment := range segments {
+		if segment == "" || segment == "." || segment == ".." {
+			return nil, false
+		}
+	}
+	for i, segment := range expected {
+		if segment == "**" {
+			return segments, i == len(expected)-1 && len(segments) >= i
+		}
+		if i >= len(segments) || (segment != "*" && segment != segments[i]) {
+			return nil, false
+		}
+	}
+	return segments, len(segments) == len(expected)
 }
 
 // extractBodyArgs 已被 buildRequestBody（Phase 6）替代并删除。
@@ -825,6 +832,14 @@ type swaggerOperation struct {
 	Description string             `json:"description"`
 	Tags        []string           `json:"tags"`
 	Parameters  []swaggerParameter `json:"parameters"`
+	bodyAliases map[string]string
+}
+
+func (op *swaggerOperation) bodyArgument(name string) string {
+	if alias := op.bodyAliases[name]; alias != "" {
+		return alias
+	}
+	return name
 }
 
 // swaggerParameter 对应 OpenAPI 2.0 的 Parameter Object。
@@ -839,8 +854,12 @@ type swaggerParameter struct {
 	Description string          `json:"description"`
 	Type        string          `json:"type"`
 	Format      string          `json:"format"`
+	Pattern     string          `json:"pattern"`
 	Items       json.RawMessage `json:"items"`
 	Schema      json.RawMessage `json:"schema"`
+	queryName   string
+	queryAlias  string
+	mapQuery    *mapQueryParameter
 }
 
 // swaggerOpIndex 以 (HTTP 方法大写, path) 为键索引操作，便于按 binding 快速查找。
@@ -899,16 +918,46 @@ func buildSwaggerOpIndex(doc *swaggerDoc) swaggerOpIndex {
 	return idx
 }
 
-// lookupSwaggerOp 按 (httpMethod, pathTemplate) 查找操作。未命中返回 nil。
-func lookupSwaggerOp(idx swaggerOpIndex, httpMethod, pathTemplate string) *swaggerOperation {
-	if idx == nil {
-		return nil
+// lookupSwaggerOp looks up a standalone Swagger operation without a Gateway
+// service binding list. AutoBridge matches the full list before filtering tools.
+func lookupSwaggerOp(idx swaggerOpIndex, httpMethod, pathTemplate string, operationIDs ...string) *swaggerOperation {
+	if len(operationIDs) == 0 {
+		return idx[strings.ToUpper(httpMethod)][pathTemplate]
 	}
-	methods := idx[strings.ToUpper(httpMethod)]
-	if methods == nil {
-		return nil
+	bindings := []bridgeBinding{{method: strings.ToUpper(httpMethod), path: pathTemplate, operationIDs: operationIDs}}
+	return matchSwaggerBindings(idx, bindings)[0]
+}
+
+func remapSwaggerPathParameters(match *swaggerOperation, matchPath, pathTemplate string) *swaggerOperation {
+	if matchPath == pathTemplate {
+		return match
 	}
-	return methods[pathTemplate]
+	actual := pathParamRegex.FindAllStringSubmatch(pathTemplate, -1)
+	documented := pathParamRegex.FindAllStringSubmatch(matchPath, -1)
+	if len(actual) != len(documented) {
+		// Expanded Swagger can contain several parameters for one Proto field.
+		copyOp := *match
+		copyOp.Parameters = slices.DeleteFunc(slices.Clone(match.Parameters), func(p swaggerParameter) bool { return p.In == "path" })
+		return &copyOp
+	}
+	renames := make(map[string]string, len(actual))
+	for i := range actual {
+		if documented[i][1] != actual[i][1] {
+			renames[documented[i][1]] = actual[i][1]
+		}
+	}
+	if len(renames) == 0 {
+		return match
+	}
+	copyOp := *match
+	copyOp.Parameters = slices.Clone(match.Parameters)
+	for i := range copyOp.Parameters {
+		p := &copyOp.Parameters[i]
+		if p.In == "path" && renames[p.Name] != "" {
+			p.Name = renames[p.Name]
+		}
+	}
+	return &copyOp
 }
 
 // swaggerRefPrefix 是 Swagger 2.0 definition 引用的标准前缀。
@@ -1097,8 +1146,8 @@ const swaggerInlineMaxDepth = 4
 //
 // 返回 {"type":"object","properties":{...},"required":[...]}（required 为空时省略）。
 //
-// 展平 body 字段使 LLM 以扁平 JSON 提供参数，与 handler 发送给 gateway 的 flat body 一致；
-// body:"fieldname" 时由 handler（Step 4）再包装为 {"fieldname":<flat>}。
+// Named message bodies use flattened tool arguments. Aliases separate their
+// fields from query arguments with the same name.
 func buildInputSchemaFromSwagger(op *swaggerOperation, bodyField, pathTemplate string, doc *swaggerDoc) map[string]any {
 	if op == nil {
 		return buildInputSchema(pathTemplate)
@@ -1124,19 +1173,30 @@ func buildInputSchemaFromSwagger(op *swaggerOperation, bodyField, pathTemplate s
 			props[p.Name] = primitiveParamSchema(p)
 			addRequired(p.Name)
 		case "query":
-			props[p.Name] = primitiveParamSchema(p)
-			if p.Required {
+			if p.mapQuery != nil && !p.mapQuery.legacy {
+				props[p.Name] = p.mapQuery.schema(p.Description)
+			} else {
+				props[p.Name] = primitiveParamSchema(p)
+			}
+			if p.Required && p.mapQuery == nil {
 				addRequired(p.Name)
 			}
 		case "body":
 			fields, reqs := flattenBodySchema(p, bodyField, doc)
 			for name, sub := range fields {
-				props[name] = sub
+				props[op.bodyArgument(name)] = sub
 			}
 			for _, r := range reqs {
-				addRequired(r)
+				addRequired(op.bodyArgument(r))
 			}
 		}
+	}
+	for _, match := range pathParamRegex.FindAllStringSubmatch(pathTemplate, -1) {
+		name := match[1]
+		if _, exists := props[name]; !exists {
+			props[name] = map[string]any{"type": "string"}
+		}
+		addRequired(name)
 	}
 
 	schema := map[string]any{
@@ -1145,6 +1205,9 @@ func buildInputSchemaFromSwagger(op *swaggerOperation, bodyField, pathTemplate s
 	}
 	if len(required) > 0 {
 		schema["required"] = required
+	}
+	if alternatives := requiredMapQuerySchemas(op.Parameters); len(alternatives) > 0 {
+		schema["allOf"] = alternatives
 	}
 	return schema
 }
@@ -1196,15 +1259,26 @@ func pathParamNames(pathTemplate string) map[string]struct{} {
 	return out
 }
 
-// queryParamNames 从 swagger 操作提取 in=="query" 的参数名集合。op 为 nil 时返回 nil。
-func queryParamNames(op *swaggerOperation) map[string]struct{} {
+// queryParameters 从操作提取 query 参数。op 为 nil 时返回 nil。
+func queryParameters(op *swaggerOperation) map[string]swaggerParameter {
 	if op == nil {
 		return nil
 	}
-	out := make(map[string]struct{})
+	out := make(map[string]swaggerParameter)
 	for _, p := range op.Parameters {
 		if p.In == "query" {
-			out[p.Name] = struct{}{}
+			out[p.Name] = p
+		}
+	}
+	for _, p := range op.Parameters {
+		if p.queryAlias == "" {
+			continue
+		}
+		if _, exists := out[p.queryAlias]; !exists {
+			if p.queryName == "" {
+				p.queryName = p.Name
+			}
+			out[p.queryAlias] = p
 		}
 	}
 	return out
@@ -1258,7 +1332,7 @@ func buildRequestBody(args map[string]json.RawMessage, op *swaggerOperation, pat
 	}
 
 	pathSet := pathParamNames(pathTemplate)
-	querySet := queryParamNames(op)
+	querySet := queryParameters(op)
 
 	bodyArgs := make(map[string]json.RawMessage)
 	for k, v := range args {
@@ -1271,6 +1345,14 @@ func buildRequestBody(args map[string]json.RawMessage, op *swaggerOperation, pat
 			}
 		}
 		bodyArgs[k] = v
+	}
+	if op != nil {
+		for field, alias := range op.bodyAliases {
+			if value, ok := bodyArgs[alias]; ok {
+				bodyArgs[field] = value
+				delete(bodyArgs, alias)
+			}
+		}
 	}
 
 	// 标量 body：发送字段原始值
@@ -1325,33 +1407,47 @@ func queryValues(raw json.RawMessage) []string {
 
 // appendQueryParams 为请求 URL 追加 query string。
 //
-// 仅取 op 中 in=="query" 的参数（op 为 nil 时取所有非 path 参数）。命名直接使用 swagger
-// 给定的 name（已为 grpc-gateway 期望格式，含点分嵌套名如 ping.name）。
+// 仅取 op 中 in=="query" 的参数（op 为 nil 时取所有非 path 参数）。
+// 对有别名的工具参数恢复其原始 HTTP query 名。
 // 值编码：字符串去引号；数字/布尔取 JSON 文本；数组重复参数名（?tag=a&tag=b）；
-// 对象 marshal 为 JSON 文本作为单值；空字符串/null 跳过。
-func appendQueryParams(base, pathTemplate string, op *swaggerOperation, args map[string]json.RawMessage) string {
+// 普通参数的空字符串/null 跳过。map 按键编码为括号式参数。
+func appendQueryParams(base, pathTemplate string, op *swaggerOperation, args map[string]json.RawMessage) (string, error) {
 	pathSet := pathParamNames(pathTemplate)
-	querySet := queryParamNames(op)
+	querySet := queryParameters(op)
 
 	vals := url.Values{}
 	for k, raw := range args {
 		if _, isPath := pathSet[k]; isPath {
 			continue
 		}
+		name := k
 		if querySet != nil {
-			if _, isQuery := querySet[k]; !isQuery {
+			param, isQuery := querySet[k]
+			if !isQuery {
 				continue
+			}
+			if _, primary := args[param.Name]; primary && k != param.Name {
+				continue
+			}
+			if param.mapQuery != nil {
+				if err := param.mapQuery.addValues(vals, k, raw); err != nil {
+					return "", err
+				}
+				continue
+			}
+			if param.queryName != "" {
+				name = param.queryName
 			}
 		}
 		for _, v := range queryValues(raw) {
-			vals.Add(k, v)
+			vals.Add(name, v)
 		}
 	}
 
 	if len(vals) == 0 {
-		return base
+		return base, nil
 	}
-	return base + "?" + vals.Encode()
+	return base + "?" + vals.Encode(), nil
 }
 
 // lookupOpDocs 解析 tool 的 summary/description/tags：swagger 优先，openapiv2 docMap 兜底。
