@@ -51,6 +51,7 @@ func TestBridgeHandlerWithLogger(t *testing.T) {
 		"",
 		nil,
 		logger,
+		0,
 	)
 	if err != nil {
 		t.Fatalf("bridgeHandler() error = %v", err)
@@ -124,6 +125,7 @@ func TestBridgeHandlerLogsDoNotExposeRequestResponseOrError(t *testing.T) {
 				"*",
 				nil,
 				logger,
+				0,
 			)
 			if err != nil {
 				t.Fatalf("bridgeHandler() error = %v", err)

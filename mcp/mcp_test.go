@@ -5,6 +5,7 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -33,11 +34,11 @@ func TestNewServer(t *testing.T) {
 			wantError: false,
 		},
 		{
-			name:      "sse transport",
+			name:      "legacy transport returns error",
 			enable:    true,
 			transport: "sse",
-			wantNil:   false,
-			wantError: false,
+			wantNil:   true,
+			wantError: true,
 		},
 		{
 			name:      "invalid transport returns error",
@@ -87,18 +88,33 @@ func TestNewServer(t *testing.T) {
 	}
 }
 
-func TestMCPHandlerRejectsLocalhostHostMismatch(t *testing.T) {
-	srv, err := NewServer(true, "streamable_http")
-	if err != nil {
-		t.Fatalf("NewServer failed: %v", err)
-	}
-	req := httptest.NewRequest(http.MethodPost, "http://attacker.example/mcp", nil)
-	req.Host = "attacker.example"
-	req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8080}))
-	rec := httptest.NewRecorder()
-	srv.Handler().ServeHTTP(rec, req)
-	if rec.Code != http.StatusForbidden {
-		t.Fatalf("status = %d, want %d", rec.Code, http.StatusForbidden)
+func TestMCPHandlerLocalhostHostPolicy(t *testing.T) {
+	disableLocalhostProtection := false
+	for _, tt := range []struct {
+		name, host string
+		disable    *bool
+	}{
+		{"default allows proxy host", "mcp.example.test", nil},
+		{"explicit false accepts loopback host", "localhost", &disableLocalhostProtection},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			srv, err := NewServerWithOptions(true, "streamable_http", ServerOptions{DisableLocalhostProtection: tt.disable})
+			if err != nil {
+				t.Fatalf("NewServerWithOptions: %v", err)
+			}
+			defer srv.Close()
+
+			body := strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`)
+			req := httptest.NewRequest(http.MethodPost, "http://"+tt.host+"/mcp", body)
+			req.Header.Set("Content-Type", "application/json")
+			req.Header.Set("Accept", "application/json, text/event-stream")
+			req = req.WithContext(context.WithValue(req.Context(), http.LocalAddrContextKey, &net.TCPAddr{IP: net.ParseIP("127.0.0.1"), Port: 8080}))
+			rec := httptest.NewRecorder()
+			srv.Handler().ServeHTTP(rec, req)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("status = %d, want %d, body = %q", rec.Code, http.StatusOK, rec.Body.String())
+			}
+		})
 	}
 }
 

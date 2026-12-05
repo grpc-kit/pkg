@@ -52,6 +52,34 @@ func TestVerifyBearerTokenRS256WithoutIssuerAudience(t *testing.T) {
 	if verified.Subject != "42" || verified.Issuer != "" || len(verified.Audience) != 0 {
 		t.Fatalf("claims mismatch: %+v", verified)
 	}
+	t.Run("MCP OIDC account uses the verified issuer and subject", func(t *testing.T) {
+		security.Enable = true
+		security.Authentication = &Authentication{OIDCProvider: &OIDCProvider{}}
+		account := func() string {
+			t.Helper()
+			token, err := auth.SignAccessTokenRSA(claims, privateKey, "test-key")
+			if err != nil {
+				t.Fatal(err)
+			}
+			r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+			r.Header.Set("Authorization", "Bearer "+token)
+			id, err := security.authenticateMCPRequest(r)
+			if err != nil || id == "" {
+				t.Fatalf("MCP authentication yielded an empty account or error: %v", err)
+			}
+			return id
+		}
+		claims.Issuer, claims.Subject = "https://issuer.example.com", "external-user"
+		id := account()
+		claims.PreferredUsername = "renamed"
+		if account() != id {
+			t.Fatal("the same issuer and subject changed account")
+		}
+		claims.Issuer = "https://other.example.com"
+		if account() == id {
+			t.Fatal("different issuers shared the same MCP account")
+		}
+	})
 
 	t.Run("真实签名也不能绕过联邦字段检查", func(t *testing.T) {
 		for _, scope := range []string{"openid", "openid federated:username"} {
@@ -142,6 +170,24 @@ func testSecurityTokenHS256(t *testing.T) {
 	}
 
 	ctx := context.Background()
+	t.Run("MCP static account is the same for Basic and verified Bearer", func(t *testing.T) {
+		security := buildHS256SecurityConfig(false, true, true)
+		r := httptest.NewRequest(http.MethodPost, "/mcp", nil)
+		r.SetBasicAuth("testuser", testUserPassword)
+		basic, err := security.authenticateMCPRequest(r)
+		if err != nil || basic == "" {
+			t.Fatalf("expected a verified Basic account: %v", err)
+		}
+		r.Header.Set("Authorization", "Bearer "+sign(makeClaims(), testUserPassword))
+		bearer, err := security.authenticateMCPRequest(r)
+		if err != nil || bearer != basic {
+			t.Fatalf("expected the same verified account with Bearer: %v", err)
+		}
+		r.Header.Set("Authorization", "Bearer "+sign(makeClaims(), "incorrect-key"))
+		if identity, err := security.authenticateMCPRequest(r); err == nil || identity != "" {
+			t.Fatal("unverified Bearer identity was returned")
+		}
+	})
 
 	t.Run("ValidTokenWithoutIssuerOrAudience", func(t *testing.T) {
 		claims, err := buildHS256SecurityConfig(false, true, true).verifyBearerToken(ctx, sign(makeClaims(), testUserPassword))

@@ -68,7 +68,7 @@ func TestOriginProtectionMiddleware(t *testing.T) {
 		{name: "same origin", method: http.MethodPost, origin: "https://admin.example.test", host: "admin.example.test", wantStatus: http.StatusOK},
 		{name: "browser same origin", method: http.MethodPost, origin: "https://admin.example.test", fetchSite: "same-origin", host: "admin.example.test", wantStatus: http.StatusOK},
 		{name: "cross origin post", method: http.MethodPost, origin: "https://evil.example.test", host: "admin.example.test", wantStatus: http.StatusForbidden},
-		{name: "cross origin sse get", method: http.MethodGet, origin: "https://evil.example.test", host: "admin.example.test", wantStatus: http.StatusForbidden},
+		{name: "cross origin stream GET", method: http.MethodGet, origin: "https://evil.example.test", host: "admin.example.test", wantStatus: http.StatusForbidden},
 		{name: "browser cross site get", method: http.MethodGet, origin: "https://evil.example.test", fetchSite: "cross-site", host: "admin.example.test", wantStatus: http.StatusForbidden},
 		{name: "opaque origin", method: http.MethodPost, origin: "null", host: "admin.example.test", wantStatus: http.StatusForbidden},
 	}
@@ -88,6 +88,49 @@ func TestOriginProtectionMiddleware(t *testing.T) {
 			h.ServeHTTP(rec, req)
 			if rec.Code != tt.wantStatus {
 				t.Fatalf("status = %d, want %d", rec.Code, tt.wantStatus)
+			}
+		})
+	}
+}
+
+func TestAllowedOrigins(t *testing.T) {
+	for _, tt := range []struct {
+		name    string
+		entries []string
+		origins []string
+		want    int
+	}{
+		{"empty list rejects Origin", []string{}, []string{"https://ui.example.test"}, http.StatusForbidden},
+		{"empty list allows native clients", []string{}, nil, http.StatusOK},
+		{"case and default port normalize", []string{"https://*.EXAMPLE.TEST"}, []string{"https://UI.example.test:443"}, http.StatusOK},
+		{"scheme must match", []string{"https://*.example.test"}, []string{"http://ui.example.test"}, http.StatusForbidden},
+		{"port must match", []string{"https://*.example.test"}, []string{"https://ui.example.test:8443"}, http.StatusForbidden},
+		{"exact origin with a custom port", []string{"http://localhost:3000"}, []string{"http://localhost:3000"}, http.StatusOK},
+		{"same origin also needs an entry", []string{"https://ui.example.test"}, []string{"https://mcp.example.test"}, http.StatusForbidden},
+		{"path is invalid", []string{"https://ui.example.test"}, []string{"https://ui.example.test/"}, http.StatusForbidden},
+		{"duplicate Origin is invalid", []string{"https://ui.example.test"}, []string{"https://ui.example.test", "https://ui.example.test"}, http.StatusForbidden},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			handler, err := withAllowedOrigins(dummyHandler(), tt.entries)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req := httptest.NewRequest(http.MethodPost, "https://mcp.example.test/mcp", nil)
+			req.Header["Origin"] = tt.origins
+			rec := httptest.NewRecorder()
+			handler.ServeHTTP(rec, req)
+			if rec.Code != tt.want {
+				t.Fatalf("status = %d, want %d", rec.Code, tt.want)
+			}
+		})
+	}
+}
+
+func TestAllowedOriginsRejectsInvalidConfig(t *testing.T) {
+	for _, entry := range []string{"", "*", "*.example.test", "https://a.*.example.test", "https://example.test/path", "https://[example.test]"} {
+		t.Run(entry, func(t *testing.T) {
+			if _, err := withAllowedOrigins(dummyHandler(), []string{entry}); err == nil {
+				t.Fatalf("accepted invalid allowed_origins entry %q", entry)
 			}
 		})
 	}

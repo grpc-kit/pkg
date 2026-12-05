@@ -415,6 +415,7 @@ func TestBridgeHandlerNestedPathParamMissing(t *testing.T) {
 			"*",
 			nil,
 			logger,
+			0,
 		)
 		if err != nil {
 			t.Fatalf("bridgeHandler(%s): %v", arguments, err)
@@ -429,6 +430,35 @@ func TestBridgeHandlerNestedPathParamMissing(t *testing.T) {
 	}
 	if transport.calls != 0 {
 		t.Errorf("gateway transport called %d times for missing path parameters", transport.calls)
+	}
+}
+
+func TestBridgeHandlerLimitsGatewayErrorBody(t *testing.T) {
+	const limit = 16
+	const payload = "upstream error details exceed the limit"
+	body := strings.NewReader(payload)
+	client := &http.Client{Transport: bridgeRoundTripperFunc(func(*http.Request) (*http.Response, error) {
+		return &http.Response{
+			StatusCode:    http.StatusInternalServerError,
+			Body:          io.NopCloser(body),
+			ContentLength: -1,
+		}, nil
+	})}
+	logger := slog.New(slog.NewTextHandler(io.Discard, nil))
+	request := &mcp.CallToolRequest{Params: &mcp.CallToolParamsRaw{Arguments: []byte("{}")}}
+	result, err := bridgeHandler(t.Context(), request, client, "http://gateway.test", http.MethodGet, "/api/items", "", nil, logger, limit)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !result.IsError || len(result.Content) != 1 {
+		t.Fatalf("expected one tool error, got %+v", result)
+	}
+	text, ok := result.Content[0].(*mcp.TextContent)
+	if !ok || text.Text != `{"error":"gateway response body exceeds 16 bytes"}` {
+		t.Fatalf("unexpected error content: %+v", result.Content[0])
+	}
+	if read := len(payload) - body.Len(); read != limit+1 {
+		t.Fatalf("Gateway response read %d bytes, want %d", read, limit+1)
 	}
 }
 
