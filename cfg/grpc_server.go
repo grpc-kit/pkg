@@ -104,16 +104,20 @@ func (c *LocalConfig) registerGateway(ctx context.Context,
 
 	// 挂载 MCP Server handler（若启用）
 	if c.AIConnector != nil && c.AIConnector.MCPServer.Enable {
-		mcpSrv, mcpErr := mcp.NewServer(c.AIConnector.MCPServer.Enable, c.AIConnector.MCPServer.Transport)
+		mcpConfig := c.AIConnector.MCPServer
+		mcpSrv, mcpErr := mcp.NewServerWithOptions(mcpConfig.Enable, mcpConfig.Transport, mcp.ServerOptions{
+			DisableLocalhostProtection: mcpConfig.DisableLocalhostProtection,
+			AllowedOrigins:             mcpConfig.AllowedOrigins,
+			AuthenticateUser:           c.Security.authenticateMCPRequest,
+			MaxRequestBodyBytes:        mcpConfig.StreamableHTTP.MaxRequestBodyBytes,
+			JSONResponse:               mcpConfig.StreamableHTTP.JSONResponse,
+		})
 		if mcpErr != nil {
 			return hmux, fmt.Errorf("create mcp server: %w", mcpErr)
 		}
 		if mcpSrv != nil {
-			// 中间件包装顺序：Auth -> Observables(tracing) -> MCP handler
-			handler := mcpSrv.Handler()
-			handler = mcp.NewAuthMiddleware(c.Security.VerifyHTTPRequest, handler)
-			handler = c.Observables.addHTTPHandler(handler)
-			hmux.Handle(c.AIConnector.MCPServer.Path, handler)
+			handler := c.Observables.addHTTPHandler(mcpSrv.Handler())
+			hmux.Handle(mcpConfig.Path, handler)
 			c.mcpServer = mcpSrv
 		}
 	}
@@ -157,6 +161,13 @@ func (c *LocalConfig) runAutoBridge(ctx context.Context) {
 	if c.mcpServer == nil {
 		return
 	}
+	var bridgeConfig MCPAutoBridgeConfig
+	if c.AIConnector != nil {
+		bridgeConfig = c.AIConnector.MCPServer.AutoBridge
+	}
+	if !bridgeConfig.enabled() {
+		return
+	}
 	logger := pklogging.OrFallback(c.logger)
 
 	if c.rpcConfig == nil || c.rpcConfig.HTTPAddress == "" {
@@ -196,7 +207,7 @@ func (c *LocalConfig) runAutoBridge(ctx context.Context) {
 		}
 	}
 	httpClient := &http.Client{
-		Timeout:   30 * time.Second,
+		Timeout:   bridgeConfig.timeout(),
 		Transport: transport,
 	}
 	// adminServer 为 nil 时（未启用 admin 集成），gateway/swagger 配置不可用，
@@ -224,7 +235,8 @@ func (c *LocalConfig) runAutoBridge(ctx context.Context) {
 
 	server := c.mcpServer.MCPServer()
 	allowedTags := c.AllowedTagsForMCP()
-	if err := mcptools.AutoBridge(server, nil, httpClient, httpBaseURL, gatewayCfg, swaggerCfg, swaggerAssets, swaggerAssetName, allowedTags, c.logger); err != nil {
+	options := mcptools.AutoBridgeOptions{MaxResponseBodyBytes: bridgeConfig.MaxResponseBodyBytes}
+	if err := mcptools.AutoBridgeWithOptions(server, nil, httpClient, httpBaseURL, gatewayCfg, swaggerCfg, swaggerAssets, swaggerAssetName, allowedTags, c.logger, options); err != nil {
 		logger.ErrorContext(ctx, "[mcp] autobridge", "error", err)
 	}
 }

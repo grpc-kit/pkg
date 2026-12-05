@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/url"
 	"time"
+
+	sdkauth "github.com/modelcontextprotocol/go-sdk/auth"
 )
 
 // AuthFunc 是 MCP 认证回调函数签名。
@@ -66,21 +68,43 @@ func AuthHeaderFromContext(ctx context.Context) string {
 // 这样即便 SecurityConfig.Enable=false（authFn=nil），客户端携带的 Authorization
 // 仍可被透传到 gateway，保证审计与鉴权链路完整。
 func NewAuthMiddleware(authFn AuthFunc, next http.Handler) http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if authFn != nil {
-			if err := authFn(r); err != nil {
-				w.Header().Set("Content-Type", "application/json")
-				w.WriteHeader(http.StatusUnauthorized)
-				_ = json.NewEncoder(w).Encode(map[string]string{
-					"error": err.Error(),
-				})
-				return
-			}
+	return newUserAuthMiddleware(func(r *http.Request) (string, error) {
+		if authFn == nil {
+			return "", nil
 		}
-		// 注入原始 Authorization header 到 context，供 AutoBridge 透传给 gateway。
-		// authFn=nil 时也注入（可能为空字符串），保证未启用认证场景行为一致。
-		r = r.WithContext(ContextWithAuthHeader(r.Context(), r.Header.Get("Authorization")))
+		return "", authFn(r)
+	}, next)
+}
+
+type verifiedUserKey struct{}
+
+func newUserAuthMiddleware(verify func(*http.Request) (string, error), next http.Handler) http.Handler {
+	// The SDK installs TokenInfo through its bearer middleware. Both Basic and
+	// Bearer are already verified here. The temporary header stays inside this
+	// adapter, and the original header is restored before invoking MCP.
+	attachUser := sdkauth.RequireBearerToken(func(ctx context.Context, _ string, _ *http.Request) (*sdkauth.TokenInfo, error) {
+		return &sdkauth.TokenInfo{UserID: ctx.Value(verifiedUserKey{}).(string)}, nil
+	}, &sdkauth.RequireBearerTokenOptions{AllowMissingExpiration: true})(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		r.Header.Set("Authorization", AuthHeaderFromContext(r.Context()))
 		next.ServeHTTP(w, r)
+	}))
+
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		userID, err := verify(r)
+		if err != nil {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusUnauthorized)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": err.Error()})
+			return
+		}
+		ctx := ContextWithAuthHeader(r.Context(), r.Header.Get("Authorization"))
+		if userID == "" {
+			next.ServeHTTP(w, r.WithContext(ctx))
+			return
+		}
+		authenticated := r.Clone(context.WithValue(ctx, verifiedUserKey{}, userID))
+		authenticated.Header.Set("Authorization", "Bearer verified")
+		attachUser.ServeHTTP(w, authenticated)
 	})
 }
 

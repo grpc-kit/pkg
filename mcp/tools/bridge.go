@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -196,7 +197,33 @@ func AutoBridge(
 	allowedTags []string,
 	logger *slog.Logger,
 ) error {
+	return AutoBridgeWithOptions(server, connFn, httpClient, httpBaseURL, gatewayCfg, swaggerCfg, assets, swaggerAssetName, allowedTags, logger, AutoBridgeOptions{})
+}
+
+// AutoBridgeOptions configures calls to the Gateway.
+type AutoBridgeOptions struct {
+	// MaxResponseBodyBytes limits the bytes read from each Gateway response. Zero is unlimited.
+	MaxResponseBodyBytes int64
+}
+
+// AutoBridgeWithOptions registers Gateway RPCs as MCP tools with the provided options.
+func AutoBridgeWithOptions(
+	server *mcp.Server,
+	connFn GRPCConnFunc,
+	httpClient *http.Client,
+	httpBaseURL string,
+	gatewayCfg *serviceconfig.Service,
+	swaggerCfg *openapiconfig.OpenAPIConfig,
+	assets fs.FS,
+	swaggerAssetName string,
+	allowedTags []string,
+	logger *slog.Logger,
+	options AutoBridgeOptions,
+) error {
 	_ = connFn // 暂未使用，预留 gRPC reflection 优化
+	if options.MaxResponseBodyBytes < 0 {
+		return errors.New("MCP AutoBridge max response body bytes must be non-negative")
+	}
 	if server == nil {
 		return nil
 	}
@@ -250,7 +277,7 @@ func AutoBridge(
 		desc := formatDescription(tags, mergeSummaryDescription(summary, description))
 
 		handler := func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-			return bridgeHandler(ctx, req, httpClient, httpBaseURL, binding.method, binding.path, binding.body, op, logger)
+			return bridgeHandler(ctx, req, httpClient, httpBaseURL, binding.method, binding.path, binding.body, op, logger, options.MaxResponseBodyBytes)
 		}
 		server.AddTool(&mcp.Tool{
 			Name:        toolName,
@@ -279,6 +306,7 @@ func bridgeHandler(
 	httpBaseURL, httpMethod, pathTemplate, bodyField string,
 	op *swaggerOperation,
 	logger *slog.Logger,
+	maxResponseBodyBytes int64,
 ) (*mcp.CallToolResult, error) {
 	args := parseArguments(req.Params.Arguments)
 
@@ -361,9 +389,18 @@ func bridgeHandler(
 
 	logger.DebugContext(ctx, "MCP gateway response received")
 
-	respBody, err := io.ReadAll(resp.Body)
+	body := resp.Body
+	if maxResponseBodyBytes > 0 {
+		// With no ResponseWriter, the limit only applies to reads of this upstream body.
+		body = http.MaxBytesReader(nil, body, maxResponseBodyBytes)
+	}
+	respBody, err := io.ReadAll(body)
 	if err != nil {
 		logger.DebugContext(ctx, "MCP gateway response read failed")
+		var tooLarge *http.MaxBytesError
+		if maxResponseBodyBytes > 0 && errors.As(err, &tooLarge) {
+			return errorResult(fmt.Sprintf("gateway response body exceeds %d bytes", tooLarge.Limit)), nil
+		}
 		return errorResult("read response: " + err.Error()), nil
 	}
 

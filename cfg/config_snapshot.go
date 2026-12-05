@@ -7,6 +7,7 @@ import (
 
 	"github.com/grpc-kit/pkg/admin"
 	adminv1 "github.com/grpc-kit/pkg/api/known/admin/v1"
+	sdkmcp "github.com/modelcontextprotocol/go-sdk/mcp"
 	"google.golang.org/protobuf/types/known/structpb"
 )
 
@@ -534,11 +535,27 @@ func (c *LocalConfig) toAdminAIConnectorConfig() *adminv1.AIConnectorConfig {
 	}
 
 	out.Enabled = c.AIConnector.Enable
+	mcpConfig := c.AIConnector.MCPServer
+	requestLimit := mcpConfig.StreamableHTTP.MaxRequestBodyBytes
+	if requestLimit == 0 {
+		requestLimit = sdkmcp.DefaultMaxRequestBodyBytes
+	}
 	out.McpServer = &adminv1.MCPServerConfig{
-		Enabled:     c.AIConnector.MCPServer.Enable,
-		Path:        c.AIConnector.MCPServer.Path,
-		Transport:   c.AIConnector.MCPServer.Transport,
-		AllowedTags: append([]string(nil), c.AIConnector.MCPServer.AllowedTags...),
+		Enabled:                    mcpConfig.Enable,
+		Path:                       mcpConfig.Path,
+		Transport:                  mcpConfig.Transport,
+		AllowedTags:                append([]string(nil), mcpConfig.AllowedTags...),
+		DisableLocalhostProtection: ptrBool(mcpConfig.DisableLocalhostProtection, true),
+		AllowedOrigins:             append([]string(nil), mcpConfig.AllowedOrigins...),
+		StreamableHttp: &adminv1.MCPStreamableHTTPConfig{
+			JsonResponse:        mcpConfig.StreamableHTTP.JSONResponse,
+			MaxRequestBodyBytes: requestLimit,
+		},
+		AutoBridge: &adminv1.MCPAutoBridgeConfig{
+			Enabled:              mcpConfig.AutoBridge.enabled(),
+			Timeout:              mcpConfig.AutoBridge.timeout().String(),
+			MaxResponseBodyBytes: mcpConfig.AutoBridge.MaxResponseBodyBytes,
+		},
 	}
 	return out
 }

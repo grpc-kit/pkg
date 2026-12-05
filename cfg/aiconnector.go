@@ -1,6 +1,10 @@
 package cfg
 
-import "context"
+import (
+	"context"
+	"errors"
+	"time"
+)
 
 // AIConnectorConfig 智能连接配置
 // 一期仅包含 MCP Server 配置；LLM Client 配置将在第二阶段添加
@@ -20,8 +24,14 @@ type MCPServerConfig struct {
 	// MCP 服务端点路径（默认 "/mcp"）
 	Path string `mapstructure:"path"`
 
-	// 传输协议：streamable_http | sse（默认 streamable_http）
+	// 传输协议（默认 streamable_http）
 	Transport string `mapstructure:"transport"`
+
+	// 省略时使用 true，显式 false 启用 SDK 回环 Host 检查。
+	DisableLocalhostProtection *bool `mapstructure:"disable_localhost_protection"`
+
+	// 省略时沿用同源保护。显式配置后按白名单校验 Origin。
+	AllowedOrigins []string `mapstructure:"allowed_origins"`
 
 	// AllowedTags 控制 AutoBridge 仅暴露 tags 命中此白名单的 gRPC 方法为 MCP tool。
 	// 匹配语义：operation 的 tags 列表中只要有一个值出现在 AllowedTags 中即命中（OR 语义）。
@@ -29,6 +39,35 @@ type MCPServerConfig struct {
 	// 如需暴露其他 tag 的方法，需在此显式追加，例如 allowed_tags: ["mcp", "chat"]。
 	// 注意：未设 tags 或未命中白名单的方法不会被暴露。
 	AllowedTags []string `mapstructure:"allowed_tags"`
+
+	StreamableHTTP MCPStreamableHTTPConfig `mapstructure:"streamable_http"`
+	AutoBridge     MCPAutoBridgeConfig     `mapstructure:"auto_bridge"`
+}
+
+// MCPStreamableHTTPConfig controls the MCP HTTP transport.
+type MCPStreamableHTTPConfig struct {
+	JSONResponse bool `mapstructure:"json_response"`
+	// Zero uses the SDK default limit of 4 MiB.
+	MaxRequestBodyBytes int64 `mapstructure:"max_request_body_bytes"`
+}
+
+// MCPAutoBridgeConfig controls MCP calls forwarded to the Gateway.
+type MCPAutoBridgeConfig struct {
+	Enabled *bool         `mapstructure:"enabled"`
+	Timeout time.Duration `mapstructure:"timeout"`
+	// Zero preserves the existing behavior of reading the full response.
+	MaxResponseBodyBytes int64 `mapstructure:"max_response_body_bytes"`
+}
+
+func (c MCPAutoBridgeConfig) enabled() bool {
+	return c.Enabled == nil || *c.Enabled
+}
+
+func (c MCPAutoBridgeConfig) timeout() time.Duration {
+	if c.Timeout == 0 {
+		return 30 * time.Second
+	}
+	return c.Timeout
 }
 
 // DefaultAIConnectorConfig 返回 AIConnectorConfig 默认值
@@ -66,6 +105,15 @@ func (c *LocalConfig) initAIConnector(ctx context.Context) error {
 	}
 	if len(mcp.AllowedTags) == 0 {
 		mcp.AllowedTags = []string{"mcp"}
+	}
+	if mcp.StreamableHTTP.MaxRequestBodyBytes < 0 {
+		return errors.New("aiconnector.mcp_server.streamable_http.max_request_body_bytes must be non-negative")
+	}
+	if mcp.AutoBridge.MaxResponseBodyBytes < 0 {
+		return errors.New("aiconnector.mcp_server.auto_bridge.max_response_body_bytes must be non-negative")
+	}
+	if mcp.AutoBridge.Timeout < 0 {
+		return errors.New("aiconnector.mcp_server.auto_bridge.timeout must be non-negative")
 	}
 
 	// 注意：MCP Server 的名称和版本使用 pkg/vars/base.go 中的

@@ -283,7 +283,14 @@ func basicAuthEffectivePasswordHash(b *BasicAuth) string {
 // verifyBearerToken 用于验证 bearerToken
 // 需判断服务端是否允许 HS256 的签名算法，如果有在判断 token 是否使用 HS256
 func (s *SecurityConfig) verifyBearerToken(ctx context.Context, tokenString string) (auth.AccessTokenClaims, error) {
+	claims, _, err := s.verifyBearerTokenSource(ctx, tokenString)
+	return claims, err
+}
+
+// verifyBearerTokenSource also returns the local account whose key verified a static token.
+func (s *SecurityConfig) verifyBearerTokenSource(ctx context.Context, tokenString string) (auth.AccessTokenClaims, string, error) {
 	var accessToken auth.AccessTokenClaims
+	var staticUsername string
 
 	// 用户提交的 token 是否为 HS256 签名
 	hasHS256Alg := false
@@ -302,6 +309,7 @@ func (s *SecurityConfig) verifyBearerToken(ctx context.Context, tokenString stri
 					if eff == "" {
 						return nil, fmt.Errorf("not found key")
 					}
+					staticUsername = b.Username
 					return []byte(eff), nil
 				}
 
@@ -322,30 +330,30 @@ func (s *SecurityConfig) verifyBearerToken(ctx context.Context, tokenString stri
 		}
 		token, err := jwt.ParseWithClaims(tokenString, &accessToken, hs256Verify, parserOptions...)
 		if hasHS256Alg && err != nil {
-			return accessToken, err
+			return accessToken, "", err
 		}
 
 		if hasHS256Alg {
 			if token == nil || !token.Valid {
-				return accessToken, jwt.ErrInvalidKey
+				return accessToken, "", jwt.ErrInvalidKey
 			}
 			// 静态用户的 HMAC 密钥来自自身口令材料，不能代表服务端证明外部身份。
 			// 携带联邦 scope 但没有外部资料的静态登录仍按原规则验证。
 			if auth.HasFederatedScope(accessToken.Scope) && accessToken.FederatedClaims != nil {
-				return accessToken, jwt.ErrTokenInvalidClaims
+				return accessToken, "", jwt.ErrTokenInvalidClaims
 			}
 
 			// 验证 issuer
 			if !s.Authentication.OIDCProvider.Config.SkipIssuerCheck {
 				if s.Authentication.OIDCProvider.Issuer != accessToken.Issuer {
-					return accessToken, jwt.ErrTokenInvalidIssuer
+					return accessToken, "", jwt.ErrTokenInvalidIssuer
 				}
 			}
 
 			// 验证 client_id
 			if !s.Authentication.OIDCProvider.Config.SkipClientIDCheck {
 				if s.Authentication.OIDCProvider.Config == nil {
-					return accessToken, nil
+					return accessToken, staticUsername, nil
 				}
 				clientID := s.Authentication.OIDCProvider.Config.ClientID
 				if clientID != "" {
@@ -357,12 +365,12 @@ func (s *SecurityConfig) verifyBearerToken(ctx context.Context, tokenString stri
 						}
 					}
 					if !audienceMatch {
-						return accessToken, jwt.ErrTokenInvalidAudience
+						return accessToken, "", jwt.ErrTokenInvalidAudience
 					}
 				}
 			}
 
-			return accessToken, nil
+			return accessToken, staticUsername, nil
 		}
 	}
 
@@ -370,21 +378,21 @@ func (s *SecurityConfig) verifyBearerToken(ctx context.Context, tokenString stri
 	// RS256 等其他签名算法验证
 	tokenVerifier, ok := s.idTokenVerifier()
 	if !ok {
-		return accessToken, jwt.ErrInvalidKey
+		return accessToken, "", jwt.ErrInvalidKey
 	}
 	token, err := tokenVerifier.Verify(ctx, tokenString)
 	if err != nil {
-		return accessToken, err
+		return accessToken, "", err
 	}
 	if err := token.Claims(&accessToken); err != nil {
-		return accessToken, err
+		return accessToken, "", err
 	}
 	// 严格形状检查限定在申请联邦资料的 Access Token，不影响普通上游声明解码。
 	if auth.HasFederatedScope(accessToken.Scope) && !auth.ValidFederatedClaims(accessToken.Scope, accessToken.FederatedClaims) {
-		return accessToken, jwt.ErrTokenInvalidClaims
+		return accessToken, "", jwt.ErrTokenInvalidClaims
 	}
 
-	return accessToken, nil
+	return accessToken, staticUsername, nil
 }
 
 // initAuthClient 用于初始化 opa 客户端
@@ -479,17 +487,30 @@ func (s *SecurityConfig) addHTTPHandlerFunc(handler http.HandlerFunc) http.Handl
 // 若 Security 未启用则直接放行；验证成功返回 nil，失败返回 error。
 // 该方法签名满足 mcp.AuthFunc（func(*http.Request) error），可直接作为 MCP 认证回调使用。
 func (s *SecurityConfig) VerifyHTTPRequest(r *http.Request) error {
+	_, err := s.verifyHTTPUser(r)
+	return err
+}
+
+func (s *SecurityConfig) authenticateMCPRequest(r *http.Request) (string, error) {
+	userID, err := s.verifyHTTPUser(r)
+	if err == nil && s != nil && s.Enable && userID == "" {
+		return "", fmt.Errorf("authentication did not identify a user")
+	}
+	return userID, err
+}
+
+func (s *SecurityConfig) verifyHTTPUser(r *http.Request) (string, error) {
 	if s == nil || !s.Enable {
-		return nil
+		return "", nil
 	}
 
 	if s.Authentication == nil {
-		return fmt.Errorf("authentication not configured")
+		return "", fmt.Errorf("authentication not configured")
 	}
 
 	authHeader := r.Header.Get("Authorization")
 	if authHeader == "" {
-		return fmt.Errorf("missing Authorization header")
+		return "", fmt.Errorf("missing Authorization header")
 	}
 
 	// 尝试 Basic Auth 验证
@@ -497,12 +518,12 @@ func (s *SecurityConfig) VerifyHTTPRequest(r *http.Request) error {
 		basicToken := strings.TrimPrefix(authHeader, "Basic ")
 		payload, err := base64.StdEncoding.DecodeString(basicToken)
 		if err != nil {
-			return fmt.Errorf("invalid basic auth encoding: %w", err)
+			return "", fmt.Errorf("invalid basic auth encoding: %w", err)
 		}
 
 		tmps := strings.SplitN(string(payload), ":", 2)
 		if len(tmps) != 2 {
-			return fmt.Errorf("invalid basic auth format")
+			return "", fmt.Errorf("invalid basic auth format")
 		}
 
 		for _, v := range s.Authentication.HTTPUsers {
@@ -522,34 +543,40 @@ func (s *SecurityConfig) VerifyHTTPRequest(r *http.Request) error {
 					}
 				}
 				if okAuth {
-					return nil
+					return "static:" + v.Username, nil
 				}
 			}
 		}
-		return fmt.Errorf("invalid basic auth credentials")
+		return "", fmt.Errorf("invalid basic auth credentials")
 	}
 
 	// 尝试 Bearer Token 验证
 	if strings.HasPrefix(authHeader, "Bearer ") && s.Authentication.OIDCProvider != nil {
 		bearerToken := strings.TrimPrefix(authHeader, "Bearer ")
 		if bearerToken == "" {
-			return fmt.Errorf("empty bearer token")
+			return "", fmt.Errorf("empty bearer token")
 		}
 
-		_, err := s.verifyBearerToken(r.Context(), bearerToken)
+		claims, staticUsername, err := s.verifyBearerTokenSource(r.Context(), bearerToken)
 		if err != nil {
-			return fmt.Errorf("invalid bearer token: %w", err)
+			return "", fmt.Errorf("invalid bearer token: %w", err)
 		}
-		return nil
+		if staticUsername != "" {
+			return "static:" + staticUsername, nil
+		}
+		if claims.Subject == "" {
+			return "", nil
+		}
+		return fmt.Sprintf("oidc:%q:%q", claims.Issuer, claims.Subject), nil
 	}
 
 	// 区分未匹配的认证场景，提供更有针对性的错误信息
 	switch {
 	case strings.HasPrefix(authHeader, "Bearer "):
-		return fmt.Errorf("bearer token authentication not configured")
+		return "", fmt.Errorf("bearer token authentication not configured")
 	case strings.HasPrefix(authHeader, "Basic "):
-		return fmt.Errorf("basic auth has no configured users")
+		return "", fmt.Errorf("basic auth has no configured users")
 	default:
-		return fmt.Errorf("unsupported authentication method")
+		return "", fmt.Errorf("unsupported authentication method")
 	}
 }
