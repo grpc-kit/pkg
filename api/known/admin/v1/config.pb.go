@@ -5912,15 +5912,29 @@ func (x *AIConnectorConfig) GetMcpServer() *MCPServerConfig {
 	return nil
 }
 
+// MCP 服务端的配置快照。
 type MCPServerConfig struct {
 	state         protoimpl.MessageState
 	sizeCache     protoimpl.SizeCache
 	unknownFields protoimpl.UnknownFields
 
-	Enabled     bool     `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
-	Path        string   `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
-	Transport   string   `protobuf:"bytes,3,opt,name=transport,proto3" json:"transport,omitempty"`
+	// 是否启用 MCP 服务端，默认关闭。
+	Enabled bool `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	// MCP HTTP 端点路径，默认为 /mcp。
+	Path string `protobuf:"bytes,2,opt,name=path,proto3" json:"path,omitempty"`
+	// MCP 传输协议，当前支持 streamable_http。
+	Transport string `protobuf:"bytes,3,opt,name=transport,proto3" json:"transport,omitempty"`
+	// AutoBridge 工具的 OpenAPI 标签白名单，命中任一标签即可纳入桥接，默认为 ["mcp"]。
 	AllowedTags []string `protobuf:"bytes,4,rep,name=allowed_tags,json=allowedTags,proto3" json:"allowed_tags,omitempty"`
+	// 是否禁用 SDK 对回环连接的 Host 检查。默认为 true，设为 false 时启用检查。
+	DisableLocalhostProtection bool `protobuf:"varint,5,opt,name=disable_localhost_protection,json=disableLocalhostProtection,proto3" json:"disable_localhost_protection,omitempty"`
+	// 显式配置的 Origin 白名单。省略时使用同源保护，显式空列表拒绝携带 Origin 的请求。
+	// 配置快照中，省略与显式空列表均显示为空列表。
+	AllowedOrigins []string `protobuf:"bytes,6,rep,name=allowed_origins,json=allowedOrigins,proto3" json:"allowed_origins,omitempty"`
+	// Streamable HTTP 的响应格式和请求体大小限制。
+	StreamableHttp *MCPStreamableHTTPConfig `protobuf:"bytes,8,opt,name=streamable_http,json=streamableHttp,proto3" json:"streamable_http,omitempty"`
+	// AutoBridge 的启用状态、Gateway 调用超时和响应体大小限制。
+	AutoBridge *MCPAutoBridgeConfig `protobuf:"bytes,9,opt,name=auto_bridge,json=autoBridge,proto3" json:"auto_bridge,omitempty"`
 }
 
 func (x *MCPServerConfig) Reset() {
@@ -5981,6 +5995,160 @@ func (x *MCPServerConfig) GetAllowedTags() []string {
 		return x.AllowedTags
 	}
 	return nil
+}
+
+func (x *MCPServerConfig) GetDisableLocalhostProtection() bool {
+	if x != nil {
+		return x.DisableLocalhostProtection
+	}
+	return false
+}
+
+func (x *MCPServerConfig) GetAllowedOrigins() []string {
+	if x != nil {
+		return x.AllowedOrigins
+	}
+	return nil
+}
+
+func (x *MCPServerConfig) GetStreamableHttp() *MCPStreamableHTTPConfig {
+	if x != nil {
+		return x.StreamableHttp
+	}
+	return nil
+}
+
+func (x *MCPServerConfig) GetAutoBridge() *MCPAutoBridgeConfig {
+	if x != nil {
+		return x.AutoBridge
+	}
+	return nil
+}
+
+// Streamable HTTP 的生效配置。
+type MCPStreamableHTTPConfig struct {
+	state         protoimpl.MessageState
+	sizeCache     protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+
+	// 是否为普通 POST 请求返回 JSON 格式的 JSON-RPC 响应，默认为 false。
+	// 订阅响应继续使用 SSE。
+	JsonResponse bool `protobuf:"varint,1,opt,name=json_response,json=jsonResponse,proto3" json:"json_response,omitempty"`
+	// 生效的请求体大小上限（字节）。省略配置或设为 0 时使用 SDK 默认的 4 MiB。
+	MaxRequestBodyBytes int64 `protobuf:"varint,3,opt,name=max_request_body_bytes,json=maxRequestBodyBytes,proto3" json:"max_request_body_bytes,omitempty"`
+}
+
+func (x *MCPStreamableHTTPConfig) Reset() {
+	*x = MCPStreamableHTTPConfig{}
+	if protoimpl.UnsafeEnabled {
+		mi := &file_known_admin_v1_config_proto_msgTypes[85]
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		ms.StoreMessageInfo(mi)
+	}
+}
+
+func (x *MCPStreamableHTTPConfig) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MCPStreamableHTTPConfig) ProtoMessage() {}
+
+func (x *MCPStreamableHTTPConfig) ProtoReflect() protoreflect.Message {
+	mi := &file_known_admin_v1_config_proto_msgTypes[85]
+	if protoimpl.UnsafeEnabled && x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MCPStreamableHTTPConfig.ProtoReflect.Descriptor instead.
+func (*MCPStreamableHTTPConfig) Descriptor() ([]byte, []int) {
+	return file_known_admin_v1_config_proto_rawDescGZIP(), []int{85}
+}
+
+func (x *MCPStreamableHTTPConfig) GetJsonResponse() bool {
+	if x != nil {
+		return x.JsonResponse
+	}
+	return false
+}
+
+func (x *MCPStreamableHTTPConfig) GetMaxRequestBodyBytes() int64 {
+	if x != nil {
+		return x.MaxRequestBodyBytes
+	}
+	return 0
+}
+
+// AutoBridge 自动注册工具和调用 Gateway 的配置。
+type MCPAutoBridgeConfig struct {
+	state         protoimpl.MessageState
+	sizeCache     protoimpl.SizeCache
+	unknownFields protoimpl.UnknownFields
+
+	// 是否启用 AutoBridge，默认启用。关闭后仍可使用原生 MCP 工具和内置资源。
+	Enabled bool `protobuf:"varint,1,opt,name=enabled,proto3" json:"enabled,omitempty"`
+	// 单次 Gateway HTTP 请求的总超时，包含读取响应体的时间，默认为 30s。
+	Timeout string `protobuf:"bytes,2,opt,name=timeout,proto3" json:"timeout,omitempty"`
+	// Gateway 响应体大小上限（字节），0 表示允许读取完整响应。
+	MaxResponseBodyBytes int64 `protobuf:"varint,3,opt,name=max_response_body_bytes,json=maxResponseBodyBytes,proto3" json:"max_response_body_bytes,omitempty"`
+}
+
+func (x *MCPAutoBridgeConfig) Reset() {
+	*x = MCPAutoBridgeConfig{}
+	if protoimpl.UnsafeEnabled {
+		mi := &file_known_admin_v1_config_proto_msgTypes[86]
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		ms.StoreMessageInfo(mi)
+	}
+}
+
+func (x *MCPAutoBridgeConfig) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MCPAutoBridgeConfig) ProtoMessage() {}
+
+func (x *MCPAutoBridgeConfig) ProtoReflect() protoreflect.Message {
+	mi := &file_known_admin_v1_config_proto_msgTypes[86]
+	if protoimpl.UnsafeEnabled && x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MCPAutoBridgeConfig.ProtoReflect.Descriptor instead.
+func (*MCPAutoBridgeConfig) Descriptor() ([]byte, []int) {
+	return file_known_admin_v1_config_proto_rawDescGZIP(), []int{86}
+}
+
+func (x *MCPAutoBridgeConfig) GetEnabled() bool {
+	if x != nil {
+		return x.Enabled
+	}
+	return false
+}
+
+func (x *MCPAutoBridgeConfig) GetTimeout() string {
+	if x != nil {
+		return x.Timeout
+	}
+	return ""
+}
+
+func (x *MCPAutoBridgeConfig) GetMaxResponseBodyBytes() int64 {
+	if x != nil {
+		return x.MaxResponseBodyBytes
+	}
+	return 0
 }
 
 var File_known_admin_v1_config_proto protoreflect.FileDescriptor
@@ -7032,7 +7200,7 @@ var file_known_admin_v1_config_proto_rawDesc = []byte{
 	0x74, 0x2e, 0x61, 0x70, 0x69, 0x2e, 0x6b, 0x6e, 0x6f, 0x77, 0x6e, 0x2e, 0x61, 0x64, 0x6d, 0x69,
 	0x6e, 0x2e, 0x76, 0x31, 0x2e, 0x4d, 0x43, 0x50, 0x53, 0x65, 0x72, 0x76, 0x65, 0x72, 0x43, 0x6f,
 	0x6e, 0x66, 0x69, 0x67, 0x52, 0x09, 0x6d, 0x63, 0x70, 0x53, 0x65, 0x72, 0x76, 0x65, 0x72, 0x22,
-	0x80, 0x01, 0x0a, 0x0f, 0x4d, 0x43, 0x50, 0x53, 0x65, 0x72, 0x76, 0x65, 0x72, 0x43, 0x6f, 0x6e,
+	0x9d, 0x03, 0x0a, 0x0f, 0x4d, 0x43, 0x50, 0x53, 0x65, 0x72, 0x76, 0x65, 0x72, 0x43, 0x6f, 0x6e,
 	0x66, 0x69, 0x67, 0x12, 0x18, 0x0a, 0x07, 0x65, 0x6e, 0x61, 0x62, 0x6c, 0x65, 0x64, 0x18, 0x01,
 	0x20, 0x01, 0x28, 0x08, 0x52, 0x07, 0x65, 0x6e, 0x61, 0x62, 0x6c, 0x65, 0x64, 0x12, 0x12, 0x0a,
 	0x04, 0x70, 0x61, 0x74, 0x68, 0x18, 0x02, 0x20, 0x01, 0x28, 0x09, 0x52, 0x04, 0x70, 0x61, 0x74,
@@ -7040,10 +7208,44 @@ var file_known_admin_v1_config_proto_rawDesc = []byte{
 	0x20, 0x01, 0x28, 0x09, 0x52, 0x09, 0x74, 0x72, 0x61, 0x6e, 0x73, 0x70, 0x6f, 0x72, 0x74, 0x12,
 	0x21, 0x0a, 0x0c, 0x61, 0x6c, 0x6c, 0x6f, 0x77, 0x65, 0x64, 0x5f, 0x74, 0x61, 0x67, 0x73, 0x18,
 	0x04, 0x20, 0x03, 0x28, 0x09, 0x52, 0x0b, 0x61, 0x6c, 0x6c, 0x6f, 0x77, 0x65, 0x64, 0x54, 0x61,
-	0x67, 0x73, 0x42, 0x34, 0x5a, 0x32, 0x67, 0x69, 0x74, 0x68, 0x75, 0x62, 0x2e, 0x63, 0x6f, 0x6d,
-	0x2f, 0x67, 0x72, 0x70, 0x63, 0x2d, 0x6b, 0x69, 0x74, 0x2f, 0x70, 0x6b, 0x67, 0x2f, 0x61, 0x70,
-	0x69, 0x2f, 0x6b, 0x6e, 0x6f, 0x77, 0x6e, 0x2f, 0x61, 0x64, 0x6d, 0x69, 0x6e, 0x2f, 0x76, 0x31,
-	0x3b, 0x61, 0x64, 0x6d, 0x69, 0x6e, 0x76, 0x31, 0x62, 0x06, 0x70, 0x72, 0x6f, 0x74, 0x6f, 0x33,
+	0x67, 0x73, 0x12, 0x40, 0x0a, 0x1c, 0x64, 0x69, 0x73, 0x61, 0x62, 0x6c, 0x65, 0x5f, 0x6c, 0x6f,
+	0x63, 0x61, 0x6c, 0x68, 0x6f, 0x73, 0x74, 0x5f, 0x70, 0x72, 0x6f, 0x74, 0x65, 0x63, 0x74, 0x69,
+	0x6f, 0x6e, 0x18, 0x05, 0x20, 0x01, 0x28, 0x08, 0x52, 0x1a, 0x64, 0x69, 0x73, 0x61, 0x62, 0x6c,
+	0x65, 0x4c, 0x6f, 0x63, 0x61, 0x6c, 0x68, 0x6f, 0x73, 0x74, 0x50, 0x72, 0x6f, 0x74, 0x65, 0x63,
+	0x74, 0x69, 0x6f, 0x6e, 0x12, 0x27, 0x0a, 0x0f, 0x61, 0x6c, 0x6c, 0x6f, 0x77, 0x65, 0x64, 0x5f,
+	0x6f, 0x72, 0x69, 0x67, 0x69, 0x6e, 0x73, 0x18, 0x06, 0x20, 0x03, 0x28, 0x09, 0x52, 0x0e, 0x61,
+	0x6c, 0x6c, 0x6f, 0x77, 0x65, 0x64, 0x4f, 0x72, 0x69, 0x67, 0x69, 0x6e, 0x73, 0x12, 0x5d, 0x0a,
+	0x0f, 0x73, 0x74, 0x72, 0x65, 0x61, 0x6d, 0x61, 0x62, 0x6c, 0x65, 0x5f, 0x68, 0x74, 0x74, 0x70,
+	0x18, 0x08, 0x20, 0x01, 0x28, 0x0b, 0x32, 0x34, 0x2e, 0x67, 0x72, 0x70, 0x63, 0x5f, 0x6b, 0x69,
+	0x74, 0x2e, 0x61, 0x70, 0x69, 0x2e, 0x6b, 0x6e, 0x6f, 0x77, 0x6e, 0x2e, 0x61, 0x64, 0x6d, 0x69,
+	0x6e, 0x2e, 0x76, 0x31, 0x2e, 0x4d, 0x43, 0x50, 0x53, 0x74, 0x72, 0x65, 0x61, 0x6d, 0x61, 0x62,
+	0x6c, 0x65, 0x48, 0x54, 0x54, 0x50, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x52, 0x0e, 0x73, 0x74,
+	0x72, 0x65, 0x61, 0x6d, 0x61, 0x62, 0x6c, 0x65, 0x48, 0x74, 0x74, 0x70, 0x12, 0x51, 0x0a, 0x0b,
+	0x61, 0x75, 0x74, 0x6f, 0x5f, 0x62, 0x72, 0x69, 0x64, 0x67, 0x65, 0x18, 0x09, 0x20, 0x01, 0x28,
+	0x0b, 0x32, 0x30, 0x2e, 0x67, 0x72, 0x70, 0x63, 0x5f, 0x6b, 0x69, 0x74, 0x2e, 0x61, 0x70, 0x69,
+	0x2e, 0x6b, 0x6e, 0x6f, 0x77, 0x6e, 0x2e, 0x61, 0x64, 0x6d, 0x69, 0x6e, 0x2e, 0x76, 0x31, 0x2e,
+	0x4d, 0x43, 0x50, 0x41, 0x75, 0x74, 0x6f, 0x42, 0x72, 0x69, 0x64, 0x67, 0x65, 0x43, 0x6f, 0x6e,
+	0x66, 0x69, 0x67, 0x52, 0x0a, 0x61, 0x75, 0x74, 0x6f, 0x42, 0x72, 0x69, 0x64, 0x67, 0x65, 0x22,
+	0x73, 0x0a, 0x17, 0x4d, 0x43, 0x50, 0x53, 0x74, 0x72, 0x65, 0x61, 0x6d, 0x61, 0x62, 0x6c, 0x65,
+	0x48, 0x54, 0x54, 0x50, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x12, 0x23, 0x0a, 0x0d, 0x6a, 0x73,
+	0x6f, 0x6e, 0x5f, 0x72, 0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65, 0x18, 0x01, 0x20, 0x01, 0x28,
+	0x08, 0x52, 0x0c, 0x6a, 0x73, 0x6f, 0x6e, 0x52, 0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65, 0x12,
+	0x33, 0x0a, 0x16, 0x6d, 0x61, 0x78, 0x5f, 0x72, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x5f, 0x62,
+	0x6f, 0x64, 0x79, 0x5f, 0x62, 0x79, 0x74, 0x65, 0x73, 0x18, 0x03, 0x20, 0x01, 0x28, 0x03, 0x52,
+	0x13, 0x6d, 0x61, 0x78, 0x52, 0x65, 0x71, 0x75, 0x65, 0x73, 0x74, 0x42, 0x6f, 0x64, 0x79, 0x42,
+	0x79, 0x74, 0x65, 0x73, 0x22, 0x80, 0x01, 0x0a, 0x13, 0x4d, 0x43, 0x50, 0x41, 0x75, 0x74, 0x6f,
+	0x42, 0x72, 0x69, 0x64, 0x67, 0x65, 0x43, 0x6f, 0x6e, 0x66, 0x69, 0x67, 0x12, 0x18, 0x0a, 0x07,
+	0x65, 0x6e, 0x61, 0x62, 0x6c, 0x65, 0x64, 0x18, 0x01, 0x20, 0x01, 0x28, 0x08, 0x52, 0x07, 0x65,
+	0x6e, 0x61, 0x62, 0x6c, 0x65, 0x64, 0x12, 0x18, 0x0a, 0x07, 0x74, 0x69, 0x6d, 0x65, 0x6f, 0x75,
+	0x74, 0x18, 0x02, 0x20, 0x01, 0x28, 0x09, 0x52, 0x07, 0x74, 0x69, 0x6d, 0x65, 0x6f, 0x75, 0x74,
+	0x12, 0x35, 0x0a, 0x17, 0x6d, 0x61, 0x78, 0x5f, 0x72, 0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65,
+	0x5f, 0x62, 0x6f, 0x64, 0x79, 0x5f, 0x62, 0x79, 0x74, 0x65, 0x73, 0x18, 0x03, 0x20, 0x01, 0x28,
+	0x03, 0x52, 0x14, 0x6d, 0x61, 0x78, 0x52, 0x65, 0x73, 0x70, 0x6f, 0x6e, 0x73, 0x65, 0x42, 0x6f,
+	0x64, 0x79, 0x42, 0x79, 0x74, 0x65, 0x73, 0x42, 0x34, 0x5a, 0x32, 0x67, 0x69, 0x74, 0x68, 0x75,
+	0x62, 0x2e, 0x63, 0x6f, 0x6d, 0x2f, 0x67, 0x72, 0x70, 0x63, 0x2d, 0x6b, 0x69, 0x74, 0x2f, 0x70,
+	0x6b, 0x67, 0x2f, 0x61, 0x70, 0x69, 0x2f, 0x6b, 0x6e, 0x6f, 0x77, 0x6e, 0x2f, 0x61, 0x64, 0x6d,
+	0x69, 0x6e, 0x2f, 0x76, 0x31, 0x3b, 0x61, 0x64, 0x6d, 0x69, 0x6e, 0x76, 0x31, 0x62, 0x06, 0x70,
+	0x72, 0x6f, 0x74, 0x6f, 0x33,
 }
 
 var (
@@ -7058,7 +7260,7 @@ func file_known_admin_v1_config_proto_rawDescGZIP() []byte {
 	return file_known_admin_v1_config_proto_rawDescData
 }
 
-var file_known_admin_v1_config_proto_msgTypes = make([]protoimpl.MessageInfo, 90)
+var file_known_admin_v1_config_proto_msgTypes = make([]protoimpl.MessageInfo, 92)
 var file_known_admin_v1_config_proto_goTypes = []interface{}{
 	(*ServicesConfig)(nil),                          // 0: grpc_kit.api.known.admin.v1.ServicesConfig
 	(*DiscoverConfig)(nil),                          // 1: grpc_kit.api.known.admin.v1.DiscoverConfig
@@ -7145,12 +7347,14 @@ var file_known_admin_v1_config_proto_goTypes = []interface{}{
 	(*KubernetesTLSClientConfig)(nil),               // 82: grpc_kit.api.known.admin.v1.KubernetesTLSClientConfig
 	(*AIConnectorConfig)(nil),                       // 83: grpc_kit.api.known.admin.v1.AIConnectorConfig
 	(*MCPServerConfig)(nil),                         // 84: grpc_kit.api.known.admin.v1.MCPServerConfig
-	nil,                                             // 85: grpc_kit.api.known.admin.v1.OTLPGRPCConfig.HeadersEntry
-	nil,                                             // 86: grpc_kit.api.known.admin.v1.OTLPHTTPConfig.HeadersEntry
-	nil,                                             // 87: grpc_kit.api.known.admin.v1.SSEConfig.KmsEncryptionContextEntry
-	nil,                                             // 88: grpc_kit.api.known.admin.v1.S3Config.PutUserMetadataEntry
-	nil,                                             // 89: grpc_kit.api.known.admin.v1.S3Config.PutUserTagsEntry
-	(*structpb.Struct)(nil),                         // 90: google.protobuf.Struct
+	(*MCPStreamableHTTPConfig)(nil),                 // 85: grpc_kit.api.known.admin.v1.MCPStreamableHTTPConfig
+	(*MCPAutoBridgeConfig)(nil),                     // 86: grpc_kit.api.known.admin.v1.MCPAutoBridgeConfig
+	nil,                                             // 87: grpc_kit.api.known.admin.v1.OTLPGRPCConfig.HeadersEntry
+	nil,                                             // 88: grpc_kit.api.known.admin.v1.OTLPHTTPConfig.HeadersEntry
+	nil,                                             // 89: grpc_kit.api.known.admin.v1.SSEConfig.KmsEncryptionContextEntry
+	nil,                                             // 90: grpc_kit.api.known.admin.v1.S3Config.PutUserMetadataEntry
+	nil,                                             // 91: grpc_kit.api.known.admin.v1.S3Config.PutUserTagsEntry
+	(*structpb.Struct)(nil),                         // 92: google.protobuf.Struct
 }
 var file_known_admin_v1_config_proto_depIdxs = []int32{
 	22, // 0: grpc_kit.api.known.admin.v1.ServicesConfig.grpc_service:type_name -> grpc_kit.api.known.admin.v1.GRPCServiceConfig
@@ -7188,7 +7392,7 @@ var file_known_admin_v1_config_proto_depIdxs = []int32{
 	9,  // 32: grpc_kit.api.known.admin.v1.LocalConfigs.cloudevents:type_name -> grpc_kit.api.known.admin.v1.CloudEventsConfig
 	10, // 33: grpc_kit.api.known.admin.v1.LocalConfigs.automations:type_name -> grpc_kit.api.known.admin.v1.AutomationsConfig
 	83, // 34: grpc_kit.api.known.admin.v1.LocalConfigs.aiconnector:type_name -> grpc_kit.api.known.admin.v1.AIConnectorConfig
-	90, // 35: grpc_kit.api.known.admin.v1.LocalConfigs.independent:type_name -> google.protobuf.Struct
+	92, // 35: grpc_kit.api.known.admin.v1.LocalConfigs.independent:type_name -> google.protobuf.Struct
 	29, // 36: grpc_kit.api.known.admin.v1.GRPCServiceConfig.tls_server:type_name -> grpc_kit.api.known.admin.v1.TLSConfig
 	24, // 37: grpc_kit.api.known.admin.v1.HTTPServiceConfig.tls_auto:type_name -> grpc_kit.api.known.admin.v1.TLSAutoConfig
 	29, // 38: grpc_kit.api.known.admin.v1.HTTPServiceConfig.tls_server:type_name -> grpc_kit.api.known.admin.v1.TLSConfig
@@ -7211,8 +7415,8 @@ var file_known_admin_v1_config_proto_depIdxs = []int32{
 	44, // 55: grpc_kit.api.known.admin.v1.ExportersConfig.otlphttp:type_name -> grpc_kit.api.known.admin.v1.OTLPHTTPConfig
 	45, // 56: grpc_kit.api.known.admin.v1.ExportersConfig.prometheus:type_name -> grpc_kit.api.known.admin.v1.PrometheusExporterConfig
 	46, // 57: grpc_kit.api.known.admin.v1.ExportersConfig.logging:type_name -> grpc_kit.api.known.admin.v1.LoggingExporterConfig
-	85, // 58: grpc_kit.api.known.admin.v1.OTLPGRPCConfig.headers:type_name -> grpc_kit.api.known.admin.v1.OTLPGRPCConfig.HeadersEntry
-	86, // 59: grpc_kit.api.known.admin.v1.OTLPHTTPConfig.headers:type_name -> grpc_kit.api.known.admin.v1.OTLPHTTPConfig.HeadersEntry
+	87, // 58: grpc_kit.api.known.admin.v1.OTLPGRPCConfig.headers:type_name -> grpc_kit.api.known.admin.v1.OTLPGRPCConfig.HeadersEntry
+	88, // 59: grpc_kit.api.known.admin.v1.OTLPHTTPConfig.headers:type_name -> grpc_kit.api.known.admin.v1.OTLPHTTPConfig.HeadersEntry
 	48, // 60: grpc_kit.api.known.admin.v1.AuditPolicyConfig.event:type_name -> grpc_kit.api.known.admin.v1.AuditPolicyEventConfig
 	50, // 61: grpc_kit.api.known.admin.v1.KafkaSaramaConfig.config:type_name -> grpc_kit.api.known.admin.v1.SaramaConfig
 	51, // 62: grpc_kit.api.known.admin.v1.SaramaConfig.net:type_name -> grpc_kit.api.known.admin.v1.SaramaNetConfig
@@ -7239,19 +7443,21 @@ var file_known_admin_v1_config_proto_depIdxs = []int32{
 	73, // 83: grpc_kit.api.known.admin.v1.OPANativeConfig.policy:type_name -> grpc_kit.api.known.admin.v1.OPAPolicyConfig
 	76, // 84: grpc_kit.api.known.admin.v1.OPAEnvoyPluginConfig.service:type_name -> grpc_kit.api.known.admin.v1.OPAEnvoyPluginServiceConfig
 	29, // 85: grpc_kit.api.known.admin.v1.HTTPConfig.tls_client_config:type_name -> grpc_kit.api.known.admin.v1.TLSConfig
-	87, // 86: grpc_kit.api.known.admin.v1.SSEConfig.kms_encryption_context:type_name -> grpc_kit.api.known.admin.v1.SSEConfig.KmsEncryptionContextEntry
-	88, // 87: grpc_kit.api.known.admin.v1.S3Config.put_user_metadata:type_name -> grpc_kit.api.known.admin.v1.S3Config.PutUserMetadataEntry
-	89, // 88: grpc_kit.api.known.admin.v1.S3Config.put_user_tags:type_name -> grpc_kit.api.known.admin.v1.S3Config.PutUserTagsEntry
+	89, // 86: grpc_kit.api.known.admin.v1.SSEConfig.kms_encryption_context:type_name -> grpc_kit.api.known.admin.v1.SSEConfig.KmsEncryptionContextEntry
+	90, // 87: grpc_kit.api.known.admin.v1.S3Config.put_user_metadata:type_name -> grpc_kit.api.known.admin.v1.S3Config.PutUserMetadataEntry
+	91, // 88: grpc_kit.api.known.admin.v1.S3Config.put_user_tags:type_name -> grpc_kit.api.known.admin.v1.S3Config.PutUserTagsEntry
 	77, // 89: grpc_kit.api.known.admin.v1.S3Config.http_config:type_name -> grpc_kit.api.known.admin.v1.HTTPConfig
 	78, // 90: grpc_kit.api.known.admin.v1.S3Config.sse_config:type_name -> grpc_kit.api.known.admin.v1.SSEConfig
 	81, // 91: grpc_kit.api.known.admin.v1.KubernetesConfig.rest_config:type_name -> grpc_kit.api.known.admin.v1.KubernetesRestConfig
 	82, // 92: grpc_kit.api.known.admin.v1.KubernetesRestConfig.tls_client_config:type_name -> grpc_kit.api.known.admin.v1.KubernetesTLSClientConfig
 	84, // 93: grpc_kit.api.known.admin.v1.AIConnectorConfig.mcp_server:type_name -> grpc_kit.api.known.admin.v1.MCPServerConfig
-	94, // [94:94] is the sub-list for method output_type
-	94, // [94:94] is the sub-list for method input_type
-	94, // [94:94] is the sub-list for extension type_name
-	94, // [94:94] is the sub-list for extension extendee
-	0,  // [0:94] is the sub-list for field type_name
+	85, // 94: grpc_kit.api.known.admin.v1.MCPServerConfig.streamable_http:type_name -> grpc_kit.api.known.admin.v1.MCPStreamableHTTPConfig
+	86, // 95: grpc_kit.api.known.admin.v1.MCPServerConfig.auto_bridge:type_name -> grpc_kit.api.known.admin.v1.MCPAutoBridgeConfig
+	96, // [96:96] is the sub-list for method output_type
+	96, // [96:96] is the sub-list for method input_type
+	96, // [96:96] is the sub-list for extension type_name
+	96, // [96:96] is the sub-list for extension extendee
+	0,  // [0:96] is the sub-list for field type_name
 }
 
 func init() { file_known_admin_v1_config_proto_init() }
@@ -8280,6 +8486,30 @@ func file_known_admin_v1_config_proto_init() {
 				return nil
 			}
 		}
+		file_known_admin_v1_config_proto_msgTypes[85].Exporter = func(v interface{}, i int) interface{} {
+			switch v := v.(*MCPStreamableHTTPConfig); i {
+			case 0:
+				return &v.state
+			case 1:
+				return &v.sizeCache
+			case 2:
+				return &v.unknownFields
+			default:
+				return nil
+			}
+		}
+		file_known_admin_v1_config_proto_msgTypes[86].Exporter = func(v interface{}, i int) interface{} {
+			switch v := v.(*MCPAutoBridgeConfig); i {
+			case 0:
+				return &v.state
+			case 1:
+				return &v.sizeCache
+			case 2:
+				return &v.unknownFields
+			default:
+				return nil
+			}
+		}
 	}
 	file_known_admin_v1_config_proto_msgTypes[21].OneofWrappers = []interface{}{
 		(*LocalConfigs_Services)(nil),
@@ -8302,7 +8532,7 @@ func file_known_admin_v1_config_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: file_known_admin_v1_config_proto_rawDesc,
 			NumEnums:      0,
-			NumMessages:   90,
+			NumMessages:   92,
 			NumExtensions: 0,
 			NumServices:   0,
 		},
