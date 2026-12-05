@@ -4,6 +4,10 @@
 `github.com/grpc-kit/pkg`；除非另有更近的 `AGENTS.md`，本文件中的规则对所有
 子包生效。
 
+## AI 代码提交规则
+
+> **强制人工审核与提交。** AI 编写或修改的代码须先由人工审核。审核通过后，必须由人工亲自执行 `git add`、`git commit` 和 `git push`。AI 代理不得执行这些操作，也不得通过脚本或自动化代办。
+
 ## 项目结构
 
 - `pkg/rpc`、`pkg/errs`、`pkg/crypto`、`pkg/file`、`pkg/sd`、
