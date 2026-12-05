@@ -1,138 +1,152 @@
 # https://github.com/grpc-kit/pkg/blob/main/cfg/app-sample.yaml
+# 本文件为配置示例。启用各模块前，按部署环境填写监听地址、依赖地址和凭据。
 
 # 基础服务配置
 services:
-  # 服务注册的前缀，全局统一
+  # 服务注册键的前缀，默认 service。同一套服务注册与发现配置应使用相同前缀。
   root_path: service
-  # 服务注册的空间，全局统一
+  # 服务注册的命名空间，默认 default。
   namespace: default
-  # 服务的代码，名称唯一且必填，格式：应用短名.接口版本.产品代码
+  # 服务标识，必填且应唯一，由应用短名、接口版本和产品代码三段组成，以点分隔。
   service_code: test1.v1.opsaid
-  # 接口网关的地址
+  # API 域名后缀，与 service_code 拼接为完整服务名。
   api_endpoint: api.grpc-kit.com
-  # 服务所监听的grpc地址（如未设置，自动监听在127.0.0.1的随机端口）
+  # 兼容旧配置的 gRPC 监听地址。优先使用 grpc_service.address，均省略时由框架选择回环端口。
   grpc_address: 127.0.0.1:10081
-  # 服务所监听的http地址（如未设置，则不开启gateway服务）
+  # 兼容旧配置的 HTTP Gateway 监听地址。优先使用 http_service.address。
   http_address: 127.0.0.1:8080
-  # 服务注册，外部网络可连接的grpc地址（一般等同于grpc-address）
+  # 写入服务注册中心的 gRPC 地址，应能被客户端访问。留空时根据 grpc_address 推导。
   public_address: ""
 
-  # grpc 服务配置
+  # gRPC 服务。省略 enabled 时默认启用，此处显式关闭监听服务。
   grpc_service:
     enabled: false
     address: 127.0.0.1:10081
 
-    # 如果配置 mTLS 也需要在 http_service.tls_client 加上相应证书，否则 http 转 grpc 接口不可用
+    # gRPC 服务端 TLS。证书和私钥需成对配置。
+    # 配置 ca_file 时，服务端要求客户端出示证书，Gateway 也需配置对应的客户端证书。
     tls_server:
       cert_file: ""
       key_file: ""
+      # ca_file: "./config/tls/client-ca.pem"
 
-  # http 服务配置
+  # HTTP Gateway 服务。省略 enabled 时默认启用，此处显式关闭。
   http_service:
     enabled: false
     address: 127.0.0.1:8080
 
-    # 自动化申请 http server 服务端证书，优先级低于 tls_auto
+    # HTTP 服务端的静态证书和私钥。配置 ACME 域名时优先使用自动签发的证书。
     tls_server:
       cert_file: "./config/tls/http.crt"
       key_file: "./config/tls/http.key"
 
-    # 与本地 grpc 服务通讯使用
+    # Gateway 连接后端 gRPC 服务使用的 TLS 配置。
+    # gRPC 启用 TLS 后，在此指定用于验证服务端证书的 CA。留空时当前实现跳过证书校验。
     tls_client:
       ca_file: ""
+      # 配置 CA 后，设为 true 仍会跳过服务端证书校验。
       insecure_skip_verify: false
+      # 启用 mTLS 时，以下客户端证书和私钥需与服务端信任的 CA 对应。
+      # cert_file: "./config/tls/gateway.crt"
+      # key_file: "./config/tls/gateway.key"
 
-    # 自动化申请 http server 服务端证书，优先级高于 tls_server
+    # ACME 自动签发 HTTP 证书。配置 domains 后启用。
     tls_auto:
       acme:
+        # 当前自动签发流程使用 autocert 的默认 CA 地址。
         server: "https://acme-v02.api.letsencrypt.org/directory"
         email: "support@grpc-kit.com"
+        # 自定义证书缓存路径使用 cache_dir，默认 /tmp/grpc-kit。旧示例键 cache 会被忽略。
+        # cache_dir: "./config/tls/"
         cache: "./config/tls/"
         domains:
           - test.grpc-kit.com
           - demo.grpc-kit.com
 
-  # 内置集成服务开关
+  # 内置 gRPC 服务开关。admin 控制管理后端注册，管理界面由 frontend 单独配置。
   integrations:
     grpc:
       admin: true
 
-  # 用于对称加密等密钥
+  # 管理模块用于对称加密的密钥。留空时使用框架内置值，部署时应提供独立密钥。
   security_key: ""
 
-# 服务注册配置
+# 服务注册配置。省略整个 discover 段会跳过服务注册。
 discover:
+  # 当前服务注册使用 etcd v3。
   driver: etcdv3
+  # 注册租约的有效期，单位为秒。省略或设为 0 时使用 30 秒。
   heartbeat: 15
+  # etcd 节点地址。启用 TLS 时使用对应的 HTTPS 地址和证书。
   endpoints:
     - http://127.0.0.1:2379
-  #discover:
-  #  tls:
-  #    ca_file: /opt/certs/etcd-ca.pem
-  #    cert_file: /opt/certs/etcd.pem
-  #    key_file: /opt/certs/etcd-key.pem
+  # tls:
+  #   ca_file: /opt/certs/etcd-ca.pem
+  #   cert_file: /opt/certs/etcd.pem
+  #   key_file: /opt/certs/etcd-key.pem
 
 # 认证鉴权配置
 security:
+  # 认证与授权总开关。设为 true 时需提供 authentication。
   enable: true
-  # 认证：谁在登录
+  # 请求身份来源和免认证 RPC。
   authentication:
-    # 跳过认证的rpc方法
+    # 按 RPC 方法短名匹配，例如 SearchHosts。命中的请求以匿名身份处理。
     insecure_rpcs:
       - SearchHosts
     oidc_provider:
+      # OIDC 提供方的发行者地址，用于发现配置及校验 Token 的 issuer。
       issuer: https://accounts.example.com
       config:
-        # 可选：发现文档的完整 URL（可带查询参数），不再追加 well-known 路径。
-        # 未配置时使用 issuer + /.well-known/openid-configuration；文档 issuer 仍须与上方一致。
+        # 可指定发现文档的完整 URL，支持查询参数。省略时使用 issuer 对应的标准发现地址。
+        # 返回文档中的 issuer 须与上方配置一致。
         # discovery_url: https://accounts.example.com/custom/openid-configuration
-        # 必须验证token.aud是否与client_id相等
+        # 客户端标识。启用受众校验时，Token 的 aud 必须包含该值。
         client_id: example
-        # 可选客户端配置，供自定义业务读取；内置 Token 验签不使用这些字段。
+        # 供应用自定义登录流程使用的客户端配置。
         # client_secret: example-client-secret
         # redirect_uri: https://app.example.com/auth/callback
         # scopes:
         #   - openid
         #   - profile
         #   - email
-        # 允许的签名算法类别
+        # Token 验签允许的算法。
         supported_signing_algs:
           - RS256
-        # 忽略token.aud与client_id的验证
+        # 设为 true 时跳过 Token 的受众校验。
         skip_client_id_check: true
-        # 忽略token是否过期的验证
+        # 设为 true 时跳过 Token 的有效期校验。
         skip_expiry_check: false
-        # 忽略token issuer的验证
+        # 设为 true 时跳过 Token 的发行者校验。
         skip_issuer_check: true
-        # 是否跳过issuer的ca验证
+        # 设为 true 时跳过 OIDC HTTPS 连接的证书校验。以上跳过校验的值用于示例。
         insecure_skip_verify: true
+    # HTTP Basic 静态账号。正式部署优先使用 password_hash，roles 为当前角色配置键。
     http_users:
       - username: user1
         password: pass1
-        groups:
+        groups: # 兼容旧配置的角色字段
           - sysadmin
 
-  # 鉴权：能做什么
+  # 角色白名单和 OPA 授权策略。启用多种 OPA 策略时，每种策略都须允许请求。
   authorization:
-    # 新配置使用 role code；allowed_groups 保留兼容旧配置
+    # 列表填写角色编码。allowed_groups 兼容旧配置，同时填写时两者的角色集合须一致。
     allowed_roles:
       - sysadmin
     allowed_groups:
       - sysadmin
 
-    # 内置权限规则，通过本地配置文件管理
+    # 内嵌 OPA 策略，可用本地文件覆盖应用内嵌的 auth.rego 和 data.yaml。
     opa_native:
       enabled: true
-      #policy:
-        # 未配置则为 internal/security/auth.rego 内嵌文件
-        #auth_file: "./config/auth.rego"
-        # 未配置则为 internal/security/data.yaml 内嵌文件
-        #data_file: "./config/data.yaml"
+      # policy:
+      #   auth_file: "./config/auth.rego"
+      #   data_file: "./config/data.yaml"
 
-    # 外部权限规则，外部更改权限本地实时生效，无需重启服务
+    # 通过外部 OPA Bundle 加载策略，更新频率由 OPA 配置决定。
     opa_external:
       enabled: false
-      # 配置内容见：https://www.openpolicyagent.org/docs/latest/configuration/
+      # config 是传给 OPA 的 YAML 文本，字段见 https://www.openpolicyagent.org/docs/latest/configuration/
       config: |
         services:
           test:
@@ -143,93 +157,114 @@ security:
         decision_logs:
           console: false
 
-    # 外部权限规则，通过把数据提交至 opa-envoy-plugin 服务，由它进行判断功能
+    # 通过 gRPC 请求 OPA Envoy 插件进行授权判定。
     opa_envoy_plugin:
       enabled: false
       service:
         grpc_address: 192.168.0.1:9191
 
-# 关系数据配置
+# 关系型数据库配置。启用后，初始化阶段会连接数据库并检查连通性。
 database:
   enable: true
+  # 支持 mysql 和 postgres。启用后须填写库名、用户名和密码。
   driver: mysql
-  #driver: postgres
+  # driver: postgres
   dbname: demo
   username: demo
   password: password
+  # 数据库地址。省略时分别使用 127.0.0.1:3306 或 127.0.0.1:5432。
   address: 192.168.31.200:3306
+  # 附加到 DSN 的查询参数，直接填写键值对。
   parameters: ""
-  #address: 192.168.31.200:5432
-  #parameters: "sslmode=disable"
+  # address: 192.168.31.200:5432
+  # parameters: "sslmode=disable"
   connection_pool:
+    # 连接最大空闲时长，省略或设为 0 时使用 30 分钟。
     max_idle_time: 1800s
+    # 连接最大存活时长，省略或设为 0 时使用 6 小时。
     max_life_time: 21600s
+    # 保留的空闲连接数上限，省略或设为 0 时使用 3。
     max_idle_conns: 300
+    # 打开的数据库连接总数上限，0 表示不限。
     max_open_conns: 300
 
 # 缓存服务配置
 cachebox:
   enable: true
-  driver: redis # memory, redis
+  # memory 使用进程内缓存，redis 使用外部 Redis。
+  driver: redis
   memory:
+    # 最大缓存条目数，超出时按 LRU 淘汰，0 表示不限。
     max_entry: 1024
   redis:
+    # Redis 节点地址。配置 Sentinel 主节点名后，这里填写 Sentinel 地址。
     endpoints:
     - 127.0.0.1:6380
     - 127.0.0.1:6381
     - 127.0.0.1:6382
     username: ""
     password: ""
+    # Redis 逻辑库编号，适用于单节点或 Sentinel 模式。
     db_number: 1
+    # Sentinel 主节点名及 Sentinel 自身的认证凭据。
     sentinel:
       master_name: ""
       username: ""
       password: ""
+    # 声明此段即启用 Redis TLS。CA 用于校验服务端，客户端证书和私钥需成对填写。
     tls_client_config:
       ca_file: ""
       cert_file: ""
       key_file: ""
+      # 设为 true 时跳过服务端证书校验，此处为示例值。
       insecure_skip_verify: true
 
 # 日志调试配置
 debugger:
-  # 是否开启pprof
+  # 是否在 HTTP 服务上开放 /debug/pprof/ 调试端点。
   enable_pprof: true
-  # 日志输出级别，可取：panic、fatal、error、warn、info、debug、trace
+  # 最低日志级别，可选 panic、fatal、error、warn、info、debug、trace。
   log_level: debug
-  # 日志输出的格式，可取：json、text
+  # 日志输出格式，可选 json 或 text。
   log_format: text
 
 # 对象存储配置
 objstore:
   enable: true
-  # 类型：s3、proxy
+  # s3 连接兼容 S3 的存储服务，proxy 通过 HTTP 代理访问对象。
   type: s3
   config:
+    # S3 默认存储桶和服务地址。endpoint 填写主机及端口。
     bucket: demo
     endpoint: 127.0.0.1:9000
     region: ""
+    # 静态访问密钥需成对配置。留空时从 AWS、MinIO 环境变量或 AWS 凭据文件读取。
     access_key: ""
     secret_key: ""
+    # 使用临时凭据时填写会话令牌。
     session_token: ""
+    # S3 连接默认使用 HTTPS，设为 true 时使用 HTTP。
     insecure: false
-    # 签名版本，可取：v4（默认）、v2
+    # 静态凭据的签名版本，可选 v4（默认）或 v2。
     signature_version: ""
-    # 列举对象使用的版本，可取：v1、v2（默认）
+    # 列举对象的 API 版本，可选 v1 或 v2（默认）。
     list_objects_version: ""
-    # 寻址风格，可取：auto（默认）、path、virtual-hosted
+    # 存储桶寻址方式，可选 auto（默认）、path 或 virtual-hosted。
     bucket_lookup_type: auto
-    # 分片上传的单片大小，单位 bytes，默认 64Mi
+    # 分片上传的单片大小（字节），省略或设为 0 时使用 64 MiB。
     part_size: 67108864
+    # 上传对象时附加的用户元数据和标签。
     put_user_metadata: {}
     put_user_tags: {}
-    # 服务端加密，可取类型：SSE-S3、SSE-KMS、SSE-C
+    # S3 服务端加密。可选 SSE-S3、SSE-KMS 或 SSE-C，留空时由存储服务处理。
     sse_config:
       type: ""
+      # SSE-KMS 需提供 KMS 密钥 ID，可附加加密上下文。
       kms_key_id: ""
       kms_encryption_context: {}
-      # SSE-C 时为 32 字节密钥文件的路径
+      # SSE-C 使用 32 字节密钥文件，此处填写文件路径。
       encryption_key: ""
+    # 对象存储客户端的 HTTP 传输配置。HTTPS 可指定受信任的 CA 和客户端证书。
     http_config:
       tls_client_config:
         ca_file: ""
@@ -237,93 +272,103 @@ objstore:
         key_file: ""
         insecure_skip_verify: false
 
-# 前端托管配置
+# 静态前端托管，可分别启用管理界面、OpenAPI 文档和站点根目录。
 frontend:
   enable: true
+  # embedded 为 true 时读取二进制内嵌资源，设为 false 时读取 ./public/<组件>/。
+  # tracing 控制组件的链路跟踪，handle_url 指定挂载路径。
   interface:
+    # 管理界面及其 HTTP API 入口。管理后端服务另由 services.integrations.grpc.admin 启用。
     admin:
       enabled: false
       embedded: true
       tracing: false
       handle_url: /admin
+    # OpenAPI 文档和接口描述文件。
     openapi:
       enabled: true
       embedded: true
       tracing: false
       handle_url: /openapi-spec
+    # 业务站点的静态资源。
     webroot:
       enabled: false
       embedded: true
       tracing: false
       handle_url: /
 
-# 可观测性配置
+# OpenTelemetry 指标与链路跟踪配置。
 observables:
-  # 全局是否启动可观测性，默认启用
+  # 可观测性总开关，默认启用。
   enable: true
 
-  # 遥测数据（指标、链路）的个性行为配置
+  # 按数据类型配置采集和导出。
   telemetry:
-    # 指标数据
     metrics:
-      # 为所有自定义指标添加前缀
+      # 指标命名空间，也用作 Prometheus 指标前缀。
       namespace: default
-      # 指标数据上报频率，单位：秒
+      # 周期导出的间隔，单位为秒。省略或小于等于 0 时使用 60 秒。
       push_interval: 60
-      # 配置启用的 exporters 插件
+      # 按需启用指标导出器，连接和路径配置见下方 exporters。
       exporter_enable:
         otlp: false
         otlphttp: false
         logging: true
         prometheus: true
 
-    # 链路数据
     traces:
-      # 给定一个 0 至 1 之间的分数决定采样频率
+      # 链路采样比例，取值 0 至 1。0 表示禁用采样，1 表示全量采样（默认）。
       sample_ratio: 1
-      # 在网关上记录 http 请求与响应体内容，仅当为 json 结构体有效
+      # 将请求体和响应体写入 Gateway 链路事件，可能包含业务敏感字段。
       log_fields:
+        # 记录 Content-Type 为 application/json 的 POST 和 PUT 请求体。
         http_request: true
+        # 记录成功响应序列化后的 JSON 正文。
         http_response: true
-      # 配置启用的 exporters 插件
+      # 每个启用且配置了输出目标的导出器都会收到链路数据。
       exporter_enable:
         otlp: true
         otlphttp: true
         logging: true
-        prometheus: false
-      # 过滤 http 或 grpc 请求的链路数据上报
+        prometheus: false # Prometheus 仅导出指标。
+      # 排除匹配的请求。HTTP 按精确路径和可选 HTTP 方法匹配。
+      # 只填写 method 时，也可按 gRPC 方法短名排除调用。
       filters:
         - url_path: "/api/demo"
           method: POST
         - method: Demo
 
-  # 遥测数据（指标、链路）的上报输出配置
+  # 导出目标。OTLP endpoint 填写带协议的 URL。
   exporters:
-    # 通过 grpc 上报数据
+    # 通过 gRPC 发送 OTLP 数据。headers 随导出请求发送。
     otlp:
       endpoint: "http://127.0.0.1:4317"
       headers:
         Authentication: token
-    # 通过 http 上报数据，避免与 oltp 配置多个，否则链路会重复
-    #otlphttp:
-    #  endpoint: "http://127.0.0.1:4318"
-    #  traces_url_path: "/v1/traces"
-    #  metrics_url_path: "/v1/metrics"
-    #  headers:
-    #    Authentication: token
-    # 对外暴露 prometheus 风格的 http url 地址
+    # 通过 HTTP 发送 OTLP 数据。向同一采集端发送同类数据时，选用一种传输即可。
+    # 此导出器当前在使用 HTTPS 时跳过服务端证书校验。
+    # otlphttp:
+    #   endpoint: "http://127.0.0.1:4318"
+    #   traces_url_path: "/v1/traces"
+    #   metrics_url_path: "/v1/metrics"
+    #   headers:
+    #     Authentication: token
+    # Prometheus 抓取指标的 HTTP 路径，默认为 /metrics。
     prometheus:
       metrics_url_path: "/metrics"
-    # 指标与链路分布写入本地文件路径
+    # logging 导出器将指标和链路写入各自文件。路径设为 stdout 时写入标准输出。
     logging:
       pretty_print: true
       traces_file_path: "/tmp/traces.log"
       metrics_file_path: "/tmp/metrics.log"
 
-# 事件通道配置
+# CloudEvents 事件通道与 gRPC 审计事件配置。
 cloudevents:
+  # 默认关闭。接入 Kafka 后设为 true，审计事件也依赖此开关。
+  # enable: true
   protocol: "kafka_sarama"
   kafka_sarama:
+    # 普通 CloudEvents 消息使用的主题及 Kafka 引导节点。
     topic: "uptime-test"
     brokers:
       - 127.0.0.1:19092
@@ -331,32 +376,42 @@ cloudevents:
       - 127.0.0.1:39092
     config:
       net:
+        # 每个连接的在途请求数上限，以及连接、读取和写入超时。
         max_open_requests: 5
         dial_timeout: 30s
         read_timeout: 30s
         write_timeout: 30s
         tls:
+          # 设为 true 时启用 Kafka TLS。
           enable: false
         sasl:
+          # SASL 认证设置。本例使用 SCRAM-SHA-256。
           enable: true
           mechanism: "SCRAM-SHA-256"
           user: "uptime"
           password: "testkey"
+        # TCP 保活间隔。
         keep_alive: 40s
+      # Kafka 元数据查询的重试和刷新行为。
       metadata:
         retry:
           max: 3
           backoff: 250ms
         refresh_frequency: 10m0s
         full: true
+        # 当前解析器仅在值为 true 时覆盖配置。false 沿用 Sarama 默认的 true，实际创建还取决于 Broker。
         allow_auto_topic_creation: false
       producer:
+        # 单条消息大小上限（字节）。
         max_message_bytes: 1000000
+        # Broker 确认方式。1 等待分区 leader，-1 等待全部同步副本，0 沿用客户端默认值。
         required_acks: 1
+        # 等待 Broker 确认的超时。
         timeout: 10s
         return:
           successes: false
           errors: true
+        # 批量发送的字节阈值、刷新间隔和每批消息数上限。
         flush:
           bytes: 104857600
           frequency: 30s
@@ -366,10 +421,12 @@ cloudevents:
           backoff: 100ms
       consumer:
         group:
+          # 消费组会话超时与心跳间隔。心跳间隔须小于会话超时。
           session:
             timeout: 10s
           heartbeat:
             interval: 3s
+          # 分区分配策略。可选 range、roundrobin 或 sticky。
           rebalance:
             strategy: range
             timeout: 55s
@@ -378,58 +435,86 @@ cloudevents:
               backoff: 2s
         retry:
           backoff: 2s
+        # 一次拉取的最小字节数。
         fetch:
           min: 1
+        # Broker 等待满足拉取大小的最长时间。
         max_wait_time: 250ms
+        # 向消费通道交付消息的最长等待时间。
         max_processing_time: 100ms
         return:
           errors: true
         offsets:
+          # 自动提交消费位点。当前解析器在 enable 为 true 时应用间隔，false 沿用 Sarama 的默认设置。
           auto_commit:
             enable: true
             interval: 1s
           retry:
             max: 3
+      # Sarama 与集群通信时使用的 Kafka 协议版本。
       version: "2.4.0"
   audit_policy:
     enabled: true
+    # 审计事件主题。留空时与普通事件共用 kafka_sarama.topic。
     topic: "uptime-service-audit"
-    level: metadata # 审计级别 none metadata request request_response
+    # none 关闭审计，metadata 记录元数据，request 另记录请求体，request_response 再记录响应体。
+    level: metadata
     event:
-      must_succeed: false # 默认必须成功，会阻塞请求
+      # 省略时为 true，审计同步发送且失败会使 RPC 返回错误。false 时异步发送。
+      must_succeed: false
 
 # 流程编排配置
 automations:
   enable: false
-  # 连接 k8s 集群
+  # Kubernetes 客户端配置。依次使用 kubeconfig、显式 REST 配置、Pod 内集群凭据。
   kubernetes:
-    # kubeconfig 文件路径；与 rest_config 均未配置时使用 InCluster 模式
+    # kubeconfig 文件路径。
     config_path: ""
-    # 结构同 https://pkg.go.dev/k8s.io/client-go@v0.31.2/rest#Config
-    #rest_config:
-    #  host: https://127.0.0.1:6443
-    #  bearer_token: ""
-    #  bearer_token_file: ""
-    #  tls_client_config:
-    #    insecure: false
+    # 使用显式 REST 配置时，host 为必填项。文件凭据通过 kubeconfig 提供。
+    # rest_config:
+    #   host: https://127.0.0.1:6443
+    #   bearer_token: ""
+    #   tls_client_config:
+    #     insecure: false
 
 # 智能连接配置（MCP Server）
 aiconnector:
+  # 智能连接模块状态。MCP 路由由下方 mcp_server.enable 控制。
   enable: false
+  # MCP 服务端配置。
   mcp_server:
+    # 是否启用 MCP 服务端，默认关闭。
     enable: false
+    # MCP HTTP 端点路径，默认为 /mcp。
     path: /mcp
+    # MCP 传输协议，当前支持 streamable_http。
     transport: streamable_http
-    # AutoBridge 仅暴露 openapiv2.yaml 中 tags 命中此白名单的 gRPC 方法为 MCP tool（OR 语义）
-    # 默认值 ["mcp"]：仅暴露标注了 tags: [..., "mcp"] 的方法（最小暴露原则）
-    # 如需暴露其他 tag 的方法，需在此显式追加，例如 ["mcp", "chat"]
-    # 未设 tags 或未命中白名单的方法不会被暴露
-    # 注意：业务项目可通过 LocalConfig.MCPServerInstance() 注册自定义原生 MCP 资源
-    #       （Tools / Resources / Prompts），自定义资源不受 allowed_tags 过滤，
-    #       与 AutoBridge Tool 共存于同一 MCP Server
+    # 是否禁用 SDK 对回环连接的 Host 检查。默认为 true，设为 false 时启用检查。
+    # disable_localhost_protection: false
+    # 省略时使用同源保护。显式配置后按白名单检查 Origin，* 匹配一级子域名。
+    # 显式设置 allowed_origins: [] 会拒绝携带 Origin 的请求。
+    # allowed_origins:
+    #   - "https://*.example.test"
+    # AutoBridge 工具的 OpenAPI 标签白名单。命中任一标签即可纳入桥接，默认为 ["mcp"]。
+    # 可追加其他标签，例如 ["mcp", "chat"]。通过 LocalConfig.MCPServerInstance()
+    # 注册的原生工具、资源和提示词独立于此白名单。
     allowed_tags:
       - mcp
+    # Streamable HTTP 的响应格式和请求体大小限制。
+    streamable_http:
+      # 设为 true 时，普通 POST 返回 JSON。订阅响应继续使用 SSE。
+      json_response: false
+      # 请求体大小上限（字节），0 使用 SDK 默认的 4 MiB。
+      max_request_body_bytes: 0
+    # AutoBridge 的启用状态、Gateway 调用超时和响应体大小限制。
+    auto_bridge:
+      # 默认启用。设为 false 时，仍可使用业务原生 MCP 工具和内置资源。
+      enabled: true
+      # 单次 Gateway HTTP 请求的总超时，默认为 30s。
+      timeout: 30s
+      # Gateway 响应体大小上限（字节），0 表示允许读取完整响应。
+      max_response_body_bytes: 0
 
-# 应用私有配置
+# 应用自定义配置，由业务代码读取。
 independent:
   name: grpc-kit
