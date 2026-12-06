@@ -9296,78 +9296,78 @@
       "properties": {
         "enabled": {
           "type": "boolean",
-          "description": "是否启用 AutoBridge，默认启用。关闭后仍可使用原生 MCP 工具和内置资源。"
+          "title": "是否启用 AutoBridge，默认启用。关闭后仍可使用原生 MCP 工具和内置资源。"
         },
         "timeout": {
           "type": "string",
-          "description": "单次 Gateway HTTP 请求的总超时，包含读取响应体的时间，默认为 30s。"
+          "title": "单次 Gateway HTTP 请求的总超时，包含读取响应体的时间，默认为 30s。"
         },
         "max_response_body_bytes": {
           "type": "string",
           "format": "int64",
-          "description": "Gateway 响应体大小上限（字节），0 表示允许读取完整响应。"
+          "title": "Gateway 响应体大小上限（字节），0 表示允许读取完整响应。"
         }
       },
-      "description": "AutoBridge 自动注册工具和调用 Gateway 的配置。"
+      "title": "AutoBridge 自动注册工具和调用 Gateway 的配置。"
     },
     "v1MCPServerConfig": {
       "type": "object",
       "properties": {
         "enabled": {
           "type": "boolean",
-          "description": "是否启用 MCP 服务端，默认关闭。"
+          "title": "是否启用 MCP 服务端，默认关闭。"
         },
         "path": {
           "type": "string",
-          "description": "MCP HTTP 端点路径，默认为 /mcp。"
+          "title": "MCP HTTP 端点路径，默认为 /mcp。"
         },
         "transport": {
           "type": "string",
-          "description": "MCP 传输协议，当前支持 streamable_http。"
+          "title": "MCP 传输协议，当前支持 streamable_http。"
         },
         "allowed_tags": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "AutoBridge 工具的 OpenAPI 标签白名单，命中任一标签即可纳入桥接，默认为 [\"mcp\"]。"
+          "title": "AutoBridge 工具的 OpenAPI 标签白名单，命中任一标签即可纳入桥接，默认为 [\"mcp\"]。"
         },
         "disable_localhost_protection": {
           "type": "boolean",
-          "description": "是否禁用 SDK 对回环连接的 Host 检查。默认为 true，设为 false 时启用检查。"
+          "title": "是否禁用 SDK 对回环连接的 Host 检查。默认为 true，设为 false 时启用检查。"
         },
         "allowed_origins": {
           "type": "array",
           "items": {
             "type": "string"
           },
-          "description": "显式配置的 Origin 白名单。省略时使用同源保护，显式空列表拒绝携带 Origin 的请求。\n配置快照中，省略与显式空列表均显示为空列表。"
+          "title": "显式配置的 Origin 白名单。省略时使用同源保护，显式空列表拒绝携带 Origin 的请求。\n配置快照中，省略与显式空列表均显示为空列表。"
         },
         "streamable_http": {
           "$ref": "#/definitions/v1MCPStreamableHTTPConfig",
-          "description": "Streamable HTTP 的响应格式和请求体大小限制。"
+          "title": "Streamable HTTP 的响应格式和请求体大小限制。"
         },
         "auto_bridge": {
           "$ref": "#/definitions/v1MCPAutoBridgeConfig",
-          "description": "AutoBridge 的启用状态、Gateway 调用超时和响应体大小限制。"
+          "title": "AutoBridge 的启用状态、Gateway 调用超时和响应体大小限制。"
         }
       },
-      "description": "MCP 服务端的配置快照。"
+      "title": "MCP 服务端的配置快照。"
     },
     "v1MCPStreamableHTTPConfig": {
       "type": "object",
       "properties": {
         "json_response": {
           "type": "boolean",
-          "description": "是否为普通 POST 请求返回 JSON 格式的 JSON-RPC 响应，默认为 false。\n订阅响应继续使用 SSE。"
+          "title": "是否为普通 POST 请求返回 JSON 格式的 JSON-RPC 响应，默认为 false。\n订阅响应继续使用 SSE。"
         },
         "max_request_body_bytes": {
           "type": "string",
           "format": "int64",
-          "description": "生效的请求体大小上限（字节）。省略配置或设为 0 时使用 SDK 默认的 4 MiB。"
+          "title": "生效的请求体大小上限（字节）。省略配置或设为 0 时使用 SDK 默认的 4 MiB。"
         }
       },
-      "description": "Streamable HTTP 的生效配置。"
+      "title": "Streamable HTTP 的生效配置。"
     },
     "v1Membership": {
       "type": "object",
